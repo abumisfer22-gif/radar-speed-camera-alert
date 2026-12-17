@@ -4,6 +4,8 @@
 
 تطبيق أندرويد ينبّهك بالصوت قبل كاميرات الرصد الآلي، ويشتغل في الخلفية فوق **Google Maps** وأنت تسوق.
 
+### [⬇ تحميل التطبيق (Radar.apk)](https://github.com/abumisfer22-gif/radar-speed-camera-alert/releases/latest/download/Radar.apk)
+
 ![شاشات التطبيق](docs/screenshots.png)
 
 > الصورة تصوّر لشاشات التطبيق مرسوم بنفس الخط والأيقونات والألوان.
@@ -19,7 +21,7 @@
 
 ## التثبيت
 
-1. من صفحة **[Releases](../../releases)** نزّل ملف `Radar.apk` على جوالك.
+1. نزّل [Radar.apk](https://github.com/abumisfer22-gif/radar-speed-camera-alert/releases/latest/download/Radar.apk) على جوالك (أو من صفحة [Releases](../../releases)).
 2. افتحه واسمح بـ «تثبيت تطبيقات من مصادر غير معروفة».
 3. افتح التطبيق واضغط «ابدأ القيادة»، ووافق على إذن الموقع والإشعارات و«الظهور فوق التطبيقات الأخرى».
 
@@ -34,7 +36,7 @@
 # الملف: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-كل دفع إلى `main` يبني الـ APK تلقائياً عبر GitHub Actions، وكل وسم `v*` (مثل `v1.0`) ينشر إصدار جديد في Releases.
+كل دفع إلى `main` يبني الـ APK تلقائياً عبر GitHub Actions، وعند نشر إصدار جديد في Releases يُبنى الـ APK ويُرفق به تلقائياً.
 
 ## هيكل المشروع
 
