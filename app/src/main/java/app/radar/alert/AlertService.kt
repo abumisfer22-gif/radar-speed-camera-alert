@@ -1,0 +1,262 @@
+package app.radar.alert
+
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.*
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.widget.TextView
+import java.util.Locale
+
+/** What the screen shows, published by the service. */
+data class DriveState(
+    val lat: Double, val lon: Double, val speedKmh: Int,
+    val near: Cam?, val nearDist: Double, val alerting: Boolean,
+    val heading: Double? = null
+)
+
+/**
+ * Runs in the foreground while driving: follows the GPS and warns about cameras ahead
+ * by voice, beep, vibration, a notification and a floating bubble on top of Google Maps.
+ */
+class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
+
+    companion object {
+        @Volatile var running = false; private set
+        var listener: ((DriveState) -> Unit)? = null
+        var last: DriveState? = null; private set
+        const val STOP = "stop"
+        private const val CH_DRIVE = "drive"
+        private const val CH_ALERT = "alert"
+        private const val N_DRIVE = 1
+        private const val N_ALERT = 2
+    }
+
+    private lateinit var lm: LocationManager
+    private lateinit var nm: NotificationManager
+    private lateinit var prefs: android.content.SharedPreferences
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var tone: ToneGenerator? = null
+    private var bubble: TextView? = null
+    private var wm: WindowManager? = null
+    private var prev: Location? = null
+    private var heading: Double? = null
+    private val stage = HashMap<String, Int>()   // cam id -> 1 (first warning) / 2 (close)
+    private var lastNotifText = ""
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = getSharedPreferences("radar", MODE_PRIVATE)
+        CamStore.load(this)
+        lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CH_DRIVE, "أثناء القيادة", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_ALERT, "تنبيهات الكاميرات", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true); vibrationPattern = longArrayOf(0, 300, 150, 300)
+        })
+        tts = TextToSpeech(this, this)
+        tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (e: Exception) { null }
+    }
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        if (status != TextToSpeech.SUCCESS) return
+        val r = t.setLanguage(Locale("ar", "SA"))
+        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("ar"))
+        t.setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        ttsReady = true
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        val n = driveNotif("جاري البحث عن إشارة GPS…")
+        if (Build.VERSION.SDK_INT >= 29) startForeground(N_DRIVE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        else startForeground(N_DRIVE, n)
+        if (!running) {
+            running = true
+            try {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
+            } catch (e: Exception) { }
+            showBubble()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        try { lm.removeUpdates(this) } catch (e: Exception) { }
+        hideBubble()
+        tts?.shutdown(); tts = null
+        tone?.release(); tone = null
+        nm.cancel(N_ALERT)
+        last = null
+        listener?.invoke(DriveState(0.0, 0.0, 0, null, 0.0, false))
+        super.onDestroy()
+    }
+
+    // ---------- location ----------
+    override fun onLocationChanged(l: Location) {
+        // Prefer GPS; ignore coarse network fixes once GPS works
+        if (l.provider == LocationManager.NETWORK_PROVIDER && prev?.provider == LocationManager.GPS_PROVIDER &&
+            l.time - (prev?.time ?: 0) < 10000) return
+        val p = prev
+        var speed = if (l.hasSpeed()) l.speed.toDouble() else 0.0
+        if (!l.hasSpeed() && p != null) {
+            val dt = (l.time - p.time) / 1000.0
+            if (dt > 0) speed = l.distanceTo(p) / dt
+        }
+        if (l.hasBearing() && speed > 1) heading = l.bearing.toDouble()
+        else if (p != null && l.distanceTo(p) > 8) heading = p.bearingTo(l).toDouble().let { (it + 360) % 360 }
+        prev = l
+
+        CamStore.refresh(this, l.latitude, l.longitude, false)
+        evaluate(l.latitude, l.longitude, speed)
+    }
+
+    private fun evaluate(lat: Double, lon: Double, speed: Double) {
+        val alertDist = prefs.getInt("dist", 600).toDouble()
+        val aheadOnly = prefs.getBoolean("ahead", true)
+        var best: Cam? = null
+        var bestD = Double.MAX_VALUE
+        val h = heading
+        for (c in CamStore.all) {
+            val d = Geo.dist(lat, lon, c.lat, c.lon)
+            if (aheadOnly && h != null && speed > 2 && d > 60 &&
+                Geo.angDiff(Geo.bearing(lat, lon, c.lat, c.lon), h) > 50) continue
+            if (d < bestD) { bestD = d; best = c }
+        }
+        // forget cameras we've passed
+        stage.keys.toList().forEach { id ->
+            val c = CamStore.all.find { it.id == id }
+            if (c == null || Geo.dist(lat, lon, c.lat, c.lon) > alertDist + 300) stage.remove(id)
+        }
+        val kmh = (speed * 3.6).toInt()
+        val alerting = best != null && bestD <= alertDist
+        if (alerting) warn(best!!, bestD, kmh) else nm.cancel(N_ALERT)
+
+        val text = when {
+            best == null -> "لا توجد كاميرات أمامك • ${CamStore.all.size} كاميرا في القاعدة"
+            else -> "أقرب كاميرا ${Geo.fmt(bestD)}" + (best.maxspeed?.let { " • الحد $it" } ?: "")
+        }
+        if (text != lastNotifText) { lastNotifText = text; nm.notify(N_DRIVE, driveNotif(text)) }
+        updateBubble(kmh, best, bestD, alerting)
+
+        val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading)
+        last = s
+        listener?.invoke(s)
+    }
+
+    private fun warn(c: Cam, d: Double, kmh: Int) {
+        val st = stage[c.id] ?: 0
+        if (st < 1) {
+            stage[c.id] = 1
+            beep(); vibrate(longArrayOf(0, 300, 150, 300))
+            val m = ((d / 50).toInt() * 50).coerceAtLeast(50)
+            say("تنبيه. كاميرا رصد آلي بعد $m متر" + (c.maxspeed?.let { ". السرعة المحددة $it" } ?: ""))
+            nm.notify(N_ALERT, Notification.Builder(this, CH_ALERT)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("⚠ كاميرا رصد آلي بعد ${Geo.fmt(d)}")
+                .setContentText(c.maxspeed?.let { "السرعة المحددة $it كم/س" } ?: c.name)
+                .setCategory(Notification.CATEGORY_NAVIGATION)
+                .setTimeoutAfter(30000).setAutoCancel(true).build())
+        } else if (st < 2 && d < 200) {
+            stage[c.id] = 2
+            beep(); vibrate(longArrayOf(0, 500))
+            val lim = c.maxspeed
+            if (lim != null && kmh > lim) say("خفف السرعة")
+        }
+    }
+
+    private fun say(t: String) {
+        if (!prefs.getBoolean("voice", true) || !ttsReady) return
+        tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "radar")
+    }
+    private fun beep() { if (prefs.getBoolean("beep", true)) tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 600) }
+    private fun vibrate(p: LongArray) {
+        val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)
+        try { v.vibrate(VibrationEffect.createWaveform(p, -1)) } catch (e: Exception) { }
+    }
+
+    private fun driveNotif(text: String): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, AlertService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CH_DRIVE)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setContentTitle("رادار يعمل")
+            .setContentText(text)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "إيقاف", stop).build())
+            .build()
+    }
+
+    // ---------- floating bubble over Google Maps ----------
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showBubble() {
+        if (!prefs.getBoolean("overlay", true) || !Settings.canDrawOverlays(this) || bubble != null) return
+        val w = getSystemService(WINDOW_SERVICE) as WindowManager
+        val tv = Ui.text(this, 15f, Color.WHITE, 700, "رادار").apply {
+            gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f)
+            setPadding(dp(16), dp(10), dp(16), dp(10)); elevation = dp(8).toFloat()
+            compoundDrawablePadding = dp(8)
+            background = GradientDrawable().apply { cornerRadius = dp(26).toFloat(); setColor(0xF0172235.toInt()); setStroke(dp(1), 0x33FFFFFF) }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = dp(12); y = dp(140) }
+        var sx = 0; var sy = 0; var tx = 0f; var ty = 0f; var moved = false
+        tv.setOnTouchListener { v, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY; moved = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (e.rawX - tx).toInt(); val dy = (e.rawY - ty).toInt()
+                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true
+                    lp.x = sx + dx; lp.y = sy + dy; w.updateViewLayout(v, lp)
+                }
+                MotionEvent.ACTION_UP -> if (!moved) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            true
+        }
+        try { w.addView(tv, lp); bubble = tv; wm = w } catch (e: Exception) { }
+    }
+
+    private fun hideBubble() { bubble?.let { try { wm?.removeView(it) } catch (e: Exception) { } }; bubble = null }
+
+    private fun updateBubble(kmh: Int, c: Cam?, d: Double, alerting: Boolean) {
+        val b = bubble ?: return
+        b.text = if (alerting && c != null) "كاميرا ${Geo.fmt(d)}" + (c.maxspeed?.let { "\nالحد $it • سرعتك $kmh" } ?: "\nسرعتك $kmh")
+                 else "$kmh كم/س" + (c?.let { "\nكاميرا ${Geo.fmt(d)}" } ?: "")
+        b.textSize = if (alerting) 19f else 15f
+        b.setCompoundDrawablesRelativeWithIntrinsicBounds(if (alerting) R.drawable.ic_cam else 0, 0, 0, 0)
+        (b.background as GradientDrawable).setColor(if (alerting) 0xF2FF3B30.toInt() else 0xF0172235.toInt())
+    }
+}

@@ -1,0 +1,19 @@
+<resources>
+    <style name="Radar" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">@font/tajawal</item>
+        <item name="android:colorAccent">@color/amber</item>
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:alertDialogTheme">@style/RadarDialog</item>
+    </style>
+    <style name="RadarDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">@font/tajawal</item>
+        <item name="android:colorAccent">@color/amber</item>
+        <item name="android:colorBackground">@color/surface</item>
+        <item name="android:windowBackground">@drawable/dlg_bg</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/mute</item>
+    </style>
+</resources>

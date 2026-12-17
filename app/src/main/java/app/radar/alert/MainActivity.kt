@@ -1,0 +1,441 @@
+package app.radar.alert
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.widget.*
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import kotlin.math.roundToInt
+
+class MainActivity : Activity() {
+
+    private lateinit var map: MapView
+    private lateinit var speedTv: TextView
+    private lateinit var nearLabel: TextView
+    private lateinit var nearTv: TextView
+    private lateinit var subTv: TextView
+    private lateinit var topSign: FrameLayout
+    private lateinit var topSignTv: TextView
+    private lateinit var alertBox: LinearLayout
+    private lateinit var alertDist: TextView
+    private lateinit var alertSub: TextView
+    private lateinit var alertSign: FrameLayout
+    private lateinit var alertSignTv: TextView
+    private lateinit var alertBar: View
+    private lateinit var startBtn: LinearLayout
+    private lateinit var startIcon: ImageView
+    private lateinit var startTv: TextView
+    private lateinit var addChip: View
+    private val prefs by lazy { getSharedPreferences("radar", MODE_PRIVATE) }
+    private var me: Marker? = null
+    private var lastArrowHeading = Double.NaN
+    private val camMarkers = ArrayList<Marker>()
+    private var follow = true
+    private var addMode = false
+    private var openMapsAfterStart = false
+
+    private fun dp(v: Int) = Ui.dp(this, v)
+    private fun txt(size: Float, color: Int = Ui.INK, weight: Int = 400, t: String = "") = Ui.text(this, size, color, weight, t)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Ui.init(this)
+        Configuration.getInstance().userAgentValue = packageName
+        Configuration.getInstance().osmdroidBasePath = filesDir
+        Configuration.getInstance().osmdroidTileCache = cacheDir
+        CamStore.load(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        CamStore.onChange = { drawCams() }
+        drawCams()
+    }
+
+    // ---------- UI ----------
+    private fun buildUi() {
+        val root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL; setBackgroundColor(Ui.BG) }
+        map = MapView(this).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            isTilesScaledToDpi = true
+            controller.setZoom(12.0)
+            controller.setCenter(GeoPoint(24.7136, 46.6753))
+            setOnTouchListener { _, _ -> follow = false; false }
+        }
+        map.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean { if (!addMode) return false; askAdd(p); return true }
+            override fun longPressHelper(p: GeoPoint): Boolean { askAdd(p); return true }
+        }))
+        root.addView(map, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // ----- top card: speed | nearest camera | limit sign -----
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = Ui.round(this@MainActivity, Ui.SURFACE, 24); elevation = dp(6).toFloat()
+            setPadding(dp(16), dp(12), dp(14), dp(12))
+        }
+        val speedCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        speedTv = txt(40f, Ui.INK, 800, "0").apply { gravity = Gravity.CENTER }
+        speedCol.addView(speedTv)
+        speedCol.addView(txt(12f, Ui.MUTE, 500, "كم/س").apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+        top.addView(speedCol, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
+        top.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(dp(1), dp(46)).apply { marginStart = dp(10); marginEnd = dp(14) })
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        nearLabel = txt(13f, Ui.MUTE, 500, "رادار جاهز")
+        nearTv = txt(22f, Ui.INK, 700, "اضغط ابدأ القيادة").apply { setPadding(0, dp(4), 0, dp(4)); maxLines = 1 }
+        subTv = txt(13f, Ui.MUTE, 400).apply { maxLines = 1 }
+        info.addView(nearLabel); info.addView(nearTv); info.addView(subTv)
+        top.addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        Ui.limitSign(this, 54).let { (f, t) -> topSign = f; topSignTv = t }
+        topSign.visibility = View.GONE
+        top.addView(topSign, LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginStart = dp(8) })
+        root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
+
+        // ----- alert card -----
+        alertBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = Ui.round(this@MainActivity, Ui.RED, 24)
+            elevation = dp(10).toFloat(); setPadding(dp(18), dp(16), dp(18), dp(16)); visibility = View.GONE
+        }
+        val aRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val camBadge = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x33FFFFFF) }
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_cam) },
+                FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+        }
+        aRow.addView(camBadge, LinearLayout.LayoutParams(dp(56), dp(56)))
+        val aText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(10), 0) }
+        aText.addView(txt(16f, Color.WHITE, 700, "كاميرا رصد آلي"))
+        alertDist = txt(44f, Color.WHITE, 800).apply { setPadding(0, dp(4), 0, dp(2)) }
+        alertSub = txt(14f, 0xE6FFFFFF.toInt(), 500)
+        aText.addView(alertDist); aText.addView(alertSub)
+        aRow.addView(aText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        Ui.limitSign(this, 64).let { (f, t) -> alertSign = f; alertSignTv = t }
+        aRow.addView(alertSign, LinearLayout.LayoutParams(dp(64), dp(64)))
+        alertBox.addView(aRow)
+        val track = FrameLayout(this).apply { background = Ui.round(this@MainActivity, 0x40FFFFFF, 3) }
+        alertBar = View(this).apply { background = Ui.round(this@MainActivity, Color.WHITE, 3) }
+        track.addView(alertBar, FrameLayout.LayoutParams(0, MATCH_PARENT, Gravity.START))
+        alertBox.addView(track, LinearLayout.LayoutParams(MATCH_PARENT, dp(6)).apply { topMargin = dp(14) })
+        root.addView(alertBox, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(12), dp(118), dp(12), 0) })
+
+        // ----- bottom panel -----
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; elevation = dp(12).toFloat()
+            background = GradientDrawable().apply {
+                setColor(Ui.BG); val r = dp(28).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(16), dp(10), dp(16), dp(18))
+        }
+        panel.addView(View(this).apply { background = Ui.round(this@MainActivity, 0x33FFFFFF, 2) },
+            LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) })
+        startBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
+            setOnClickListener { toggle(false) }
+        }
+        startIcon = ImageView(this)
+        startTv = txt(19f, Ui.DARK_INK, 800)
+        startBtn.addView(startIcon, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        startBtn.addView(startTv)
+        panel.addView(startBtn, LinearLayout.LayoutParams(MATCH_PARENT, dp(58)))
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun chip(icon: Int, tint: Int, label: String, onClick: () -> Unit): View {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isClickable = true
+                background = Ui.pressable(this@MainActivity, Color.TRANSPARENT, 16); setPadding(0, dp(6), 0, dp(4))
+                setOnClickListener { onClick() }
+            }
+            val circle = FrameLayout(this).apply {
+                tag = "circle"
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.CHIP) }
+                addView(ImageView(this@MainActivity).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(tint) },
+                    FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            }
+            col.addView(circle, LinearLayout.LayoutParams(dp(50), dp(50)))
+            col.addView(txt(12.5f, Ui.INK, 500, label).apply { gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0) })
+            row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            return col
+        }
+        chip(R.drawable.ic_map, Ui.BLUE, "Google Maps") { if (AlertService.running) openGoogleMaps() else toggle(true) }
+        chip(R.drawable.ic_locate, Ui.INK, "موقعي") {
+            follow = true; AlertService.last?.let { centerOn(it.lat, it.lon) } ?: toast("ابدأ القيادة لتحديد موقعك")
+        }
+        addChip = chip(R.drawable.ic_add_pin, Ui.ORANGE, "إضافة كاميرا") { setAddMode(!addMode) }
+        chip(R.drawable.ic_settings, Ui.INK, "الإعدادات") { settings() }
+        panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+
+        setContentView(root)
+        setRunningUi(false)
+    }
+
+    private fun setAddMode(on: Boolean) {
+        addMode = on
+        (addChip.findViewWithTag<View>("circle").background as GradientDrawable).setColor(if (on) Ui.ORANGE else Ui.CHIP)
+        ((addChip.findViewWithTag<FrameLayout>("circle")).getChildAt(0) as ImageView).imageTintList =
+            ColorStateList.valueOf(if (on) Color.WHITE else Ui.ORANGE)
+        if (on) toast("اضغط على الخريطة مكان الكاميرا")
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun centerOn(lat: Double, lon: Double) {
+        map.controller.animateTo(GeoPoint(lat, lon))
+        if (map.zoomLevelDouble < 15) map.controller.setZoom(16.0)
+    }
+
+    private fun drawCams() {
+        map.overlays.removeAll(camMarkers.toSet()); camMarkers.clear()
+        val camIc = getDrawable(R.drawable.pin_cam)
+        val userIc = getDrawable(R.drawable.pin_user)
+        for (c in CamStore.all) {
+            val m = Marker(map).apply {
+                position = GeoPoint(c.lat, c.lon); icon = if (c.user) userIc else camIc
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                setOnMarkerClickListener { _, _ -> camDialog(c); true }
+            }
+            camMarkers.add(m); map.overlays.add(m)
+        }
+        map.invalidate()
+        if (AlertService.last == null) subTv.text = "${CamStore.all.size} كاميرا محفوظة"
+    }
+
+    /** My-position arrow, rotated to the driving direction (map is north-up). */
+    private fun arrowIcon(heading: Double?): BitmapDrawable {
+        val d = getDrawable(R.drawable.me_arrow)!!
+        val s = dp(44)
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        cv.rotate((heading ?: 0.0).toFloat(), s / 2f, s / 2f)
+        d.setBounds(0, 0, s, s); d.draw(cv)
+        return BitmapDrawable(resources, bmp)
+    }
+
+    private fun camDialog(c: Cam) {
+        val msg = (c.maxspeed?.let { "السرعة المحددة: $it كم/س\n" } ?: "") + (if (c.user) "أضفتها أنت" else "المصدر: OpenStreetMap")
+        val b = AlertDialog.Builder(this).setTitle(c.name).setMessage(msg)
+            .setPositiveButton("فتح في Google Maps") { _, _ ->
+                val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lon}?q=${c.lat},${c.lon}(${Uri.encode(c.name)})"))
+                i.setPackage("com.google.android.apps.maps")
+                try { startActivity(i) } catch (e: Exception) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}")))
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+        if (c.user) b.setNeutralButton("حذف") { _, _ -> CamStore.removeUser(this, c.id); toast("تم الحذف") }
+        b.show()
+    }
+
+    private fun field(hint: String, value: String = "") = EditText(this).apply {
+        this.hint = hint; setText(value); inputType = InputType.TYPE_CLASS_NUMBER; textSize = 17f
+        setTextColor(Ui.INK); setHintTextColor(Ui.MUTE); typeface = Ui.text(this@MainActivity, 1f, weight = 500).typeface
+    }
+
+    private fun padded(v: View) = FrameLayout(this).apply { setPadding(dp(22), dp(4), dp(22), 0); addView(v) }
+
+    private fun askAdd(p: GeoPoint) {
+        val input = field("السرعة المحددة (اختياري)")
+        AlertDialog.Builder(this).setTitle("إضافة كاميرا هنا؟").setView(padded(input))
+            .setPositiveButton("إضافة") { _, _ ->
+                CamStore.addUser(this, p.latitude, p.longitude, input.text.toString().toIntOrNull())
+                setAddMode(false); toast("تمت إضافة الكاميرا")
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun settings() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(4), dp(22), 0) }
+        box.addView(txt(13f, Ui.MUTE, 500, "مسافة التنبيه (متر)"))
+        val dist = field("600", prefs.getInt("dist", 600).toString())
+        box.addView(dist)
+        fun check(key: String, label: String) = CheckBox(this).apply {
+            text = label; isChecked = prefs.getBoolean(key, true); textSize = 15.5f; setTextColor(Ui.INK)
+            typeface = txt(1f, weight = 500).typeface; setPadding(dp(8), dp(10), 0, dp(10))
+        }.also { box.addView(it) }
+        val voice = check("voice", "تنبيه صوتي بالعربي")
+        val beep = check("beep", "صفارة تنبيه")
+        val ahead = check("ahead", "نبّه فقط على الكاميرات أمامي")
+        val overlay = check("overlay", "فقاعة عائمة فوق Google Maps")
+        val osm = check("osm", "تحميل الكاميرات تلقائياً")
+        box.addView(txt(12.5f, Ui.MUTE, 400,
+            "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.")
+            .apply { setLineSpacing(0f, 1.3f); setPadding(0, dp(10), 0, 0) })
+        AlertDialog.Builder(this).setTitle("الإعدادات").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("حفظ") { _, _ ->
+                prefs.edit().putInt("dist", (dist.text.toString().toIntOrNull() ?: 600).coerceIn(100, 3000))
+                    .putBoolean("voice", voice.isChecked).putBoolean("beep", beep.isChecked)
+                    .putBoolean("ahead", ahead.isChecked).putBoolean("overlay", overlay.isChecked)
+                    .putBoolean("osm", osm.isChecked).apply()
+                if (overlay.isChecked && !Settings.canDrawOverlays(this)) askOverlay()
+            }
+            .setNeutralButton("المزيد") { _, _ -> more() }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun more() {
+        val items = arrayOf("تحديث الكاميرات الآن", "نسخ كاميراتي (تصدير)", "استيراد كاميرات")
+        AlertDialog.Builder(this).setItems(items) { _, i ->
+            when (i) {
+                0 -> AlertService.last?.let { s ->
+                    toast("جاري التحميل…")
+                    CamStore.refresh(this, s.lat, s.lon, true) { n -> toast(if (n == null) "تعذر التحميل" else "تم تحميل $n كاميرا") }
+                } ?: toast("ابدأ القيادة أولاً لتحديد موقعك")
+                1 -> {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("cams", CamStore.exportUser()))
+                    toast("تم النسخ – أرسلها لمن تريد")
+                }
+                2 -> {
+                    val e = EditText(this).apply { hint = "[{\"lat\":24.7,\"lon\":46.6}]"; minLines = 3; setTextColor(Ui.INK); setHintTextColor(Ui.MUTE) }
+                    AlertDialog.Builder(this).setTitle("الصق قائمة الكاميرات").setView(padded(e))
+                        .setPositiveButton("استيراد") { _, _ ->
+                            try { toast("تم استيراد ${CamStore.importUser(this, e.text.toString())} كاميرا") } catch (x: Exception) { toast("صيغة غير صحيحة") }
+                        }.setNegativeButton("إلغاء", null).show()
+                }
+            }
+        }.show()
+    }
+
+    private fun askOverlay() {
+        AlertDialog.Builder(this).setTitle("الفقاعة العائمة")
+            .setMessage("حتى يظهر التنبيه فوق Google Maps، فعّل «الظهور فوق التطبيقات الأخرى» لتطبيق رادار.")
+            .setPositiveButton("فتح الإعدادات") { _, _ ->
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("لاحقاً", null).show()
+    }
+
+    // ---------- start / stop ----------
+    private fun toggle(withMaps: Boolean) {
+        if (AlertService.running) {
+            startService(Intent(this, AlertService::class.java).setAction(AlertService.STOP)); return
+        }
+        openMapsAfterStart = withMaps
+        val need = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.POST_NOTIFICATIONS
+        if (need.isEmpty()) launch() else requestPermissions(need.toTypedArray(), 7)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) launch()
+        else toast("التطبيق يحتاج إذن الموقع للتنبيه بالكاميرات")
+    }
+
+    private fun launch() {
+        if (prefs.getBoolean("overlay", true) && !Settings.canDrawOverlays(this) && !prefs.getBoolean("askedOverlay", false)) {
+            prefs.edit().putBoolean("askedOverlay", true).apply(); askOverlay()
+        }
+        startForegroundService(Intent(this, AlertService::class.java))
+        follow = true
+        setRunningUi(true)
+        if (openMapsAfterStart) openGoogleMaps()
+    }
+
+    private fun openGoogleMaps() {
+        val i = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+        if (i != null) startActivity(i)
+        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps")))
+    }
+
+    private fun setRunningUi(on: Boolean) {
+        startBtn.background = Ui.pressable(this, if (on) Ui.RED else Ui.AMBER, 18)
+        startIcon.setImageResource(if (on) R.drawable.ic_stop else R.drawable.ic_play)
+        val fg = if (on) Color.WHITE else Ui.DARK_INK
+        startIcon.imageTintList = ColorStateList.valueOf(fg)
+        startTv.setTextColor(fg)
+        startTv.text = if (on) "إيقاف" else "ابدأ القيادة"
+        if (!on) {
+            alertBox.visibility = View.GONE; topSign.visibility = View.GONE
+            speedTv.text = "0"; speedTv.setTextColor(Ui.INK)
+            nearLabel.text = "رادار جاهز"; nearTv.text = "اضغط ابدأ القيادة"
+            subTv.text = "${CamStore.all.size} كاميرا محفوظة"
+        }
+    }
+
+    private fun render(s: DriveState) {
+        if (!AlertService.running) { setRunningUi(false); return }
+        setRunningUi(true)
+        val c = s.near
+        val lim = c?.maxspeed
+        speedTv.text = s.speedKmh.toString()
+        speedTv.setTextColor(if (lim != null && s.speedKmh > lim && s.nearDist < 1500) Ui.RED else Ui.INK)
+        if (c == null) {
+            nearLabel.text = "لا توجد كاميرات أمامك"; nearTv.text = "الطريق آمن"
+            subTv.text = "${CamStore.all.size} كاميرا في القاعدة"
+        } else {
+            nearLabel.text = "أقرب كاميرا"; nearTv.text = Geo.fmt(s.nearDist)
+            subTv.text = if (lim != null) "السرعة المحددة $lim كم/س" else c.name
+        }
+        topSign.visibility = if (lim != null && !s.alerting) View.VISIBLE else View.GONE
+        topSignTv.text = lim?.toString() ?: ""
+
+        if (s.alerting && c != null) {
+            alertBox.visibility = View.VISIBLE
+            alertDist.text = Geo.fmt(s.nearDist)
+            alertSub.text = "سرعتك ${s.speedKmh} كم/س"
+            alertSign.visibility = if (lim != null) View.VISIBLE else View.GONE
+            alertSignTv.text = lim?.toString() ?: ""
+            val total = prefs.getInt("dist", 600).toDouble()
+            val frac = (1 - s.nearDist / total).coerceIn(0.0, 1.0)
+            (alertBar.parent as View).post {
+                alertBar.layoutParams = alertBar.layoutParams.apply { width = ((alertBar.parent as View).width * frac).roundToInt() }
+            }
+        } else alertBox.visibility = View.GONE
+
+        val gp = GeoPoint(s.lat, s.lon)
+        if (me == null) {
+            me = Marker(map).apply { setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); setInfoWindow(null) }
+            map.overlays.add(me)
+        }
+        val h = s.heading ?: 0.0
+        if (me!!.icon == null || Math.abs(h - lastArrowHeading) > 3) { me!!.icon = arrowIcon(s.heading); lastArrowHeading = h }
+        me!!.position = gp
+        if (follow) centerOn(s.lat, s.lon)
+        map.invalidate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        map.onResume()
+        AlertService.listener = { runOnUiThread { render(it) } }
+        AlertService.last?.let { render(it) } ?: setRunningUi(AlertService.running)
+        drawCams()
+    }
+
+    override fun onPause() {
+        AlertService.listener = null
+        map.onPause()
+        super.onPause()
+    }
+}

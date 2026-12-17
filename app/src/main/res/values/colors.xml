@@ -1,0 +1,9 @@
+<resources>
+    <color name="icon_bg">#0E1726</color>
+    <color name="bg">#0E1726</color>
+    <color name="surface">#172235</color>
+    <color name="ink">#F4F6FA</color>
+    <color name="mute">#8C9AB0</color>
+    <color name="amber">#FFB020</color>
+    <color name="red">#FF3B30</color>
+</resources>

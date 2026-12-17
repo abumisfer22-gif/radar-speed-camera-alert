@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1720">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>رادار - تنبيه مواقع الرصد الآلي</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0f1720;--panel:#16212d;--ink:#eef3f7;--mute:#9fb0c0;--acc:#ffcc00;--danger:#ff3b3b;--ok:#2ecc71}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Tajawal,system-ui,sans-serif;overflow:hidden}
+#map{position:fixed;inset:0;z-index:0}
+button,select,input{font:inherit}
+button{cursor:pointer;border:0;border-radius:14px;min-height:44px;padding:0 14px;background:var(--panel);color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{position:fixed;top:0;inset-inline:0;z-index:10;display:flex;gap:8px;align-items:stretch;padding:calc(env(safe-area-inset-top) + 10px) 10px 0}
+.card{background:rgba(22,33,45,.94);border-radius:18px;box-shadow:0 6px 24px rgba(0,0,0,.35);backdrop-filter:blur(6px)}
+#speedBox{width:96px;text-align:center;padding:8px 6px}
+#speed{font-size:38px;font-weight:800;line-height:1}
+.unit{font-size:13px;color:var(--mute)}
+#status{flex:1;padding:10px 14px;display:flex;flex-direction:column;justify-content:center}
+#nearTxt{font-weight:700;font-size:18px}
+#subTxt{font-size:13px;color:var(--mute)}
+#alert{position:fixed;inset-inline:10px;top:calc(env(safe-area-inset-top) + 100px);z-index:20;display:none;padding:16px;border-radius:20px;background:var(--danger);color:#fff;text-align:center;box-shadow:0 10px 40px rgba(255,59,59,.5)}
+#alert.on{display:block;animation:pulse 1s infinite}
+#alert b{display:block;font-size:44px;line-height:1.05}
+@keyframes pulse{50%{transform:scale(1.02)}}
+@media (prefers-reduced-motion:reduce){#alert.on{animation:none}}
+.bottom{position:fixed;bottom:0;inset-inline:0;z-index:10;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding:0 10px calc(env(safe-area-inset-bottom) + 12px)}
+.bottom button{flex:1 1 100px;font-weight:700}
+#startBtn{background:var(--acc);color:#111;flex-basis:100%;font-size:19px;min-height:54px}
+#startBtn.on{background:var(--danger);color:#fff}
+#addBtn.on{background:var(--ok);color:#111}
+#sheet{position:fixed;inset:0;z-index:30;display:none;background:rgba(0,0,0,.5)}
+#sheet.on{display:flex;align-items:flex-end}
+#sheet .card{width:100%;max-height:85vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 18px)}
+#sheet h2{margin:0 0 12px;font-size:22px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #243444}
+.row label{flex:1}
+.row input[type=number],.row select,.row input[type=text]{width:140px;min-height:44px;border-radius:12px;border:1px solid #2c3e50;background:#0f1720;color:var(--ink);padding:0 10px;font-size:16px}
+.row input[type=text]{width:100%}
+.row input[type=checkbox]{width:24px;height:24px}
+.note{font-size:13px;color:var(--mute);margin:10px 0}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btns button{flex:1 1 120px;background:#243444}
+textarea{width:100%;min-height:90px;border-radius:12px;background:#0f1720;color:var(--ink);border:1px solid #2c3e50;padding:8px;font:14px monospace;direction:ltr}
+#toast{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 140px);inset-inline:0;margin:auto;width:max-content;max-width:90vw;z-index:40;padding:10px 16px;border-radius:12px;background:#000c;color:#fff;display:none}
+.cam-ic{width:30px;height:30px;border-radius:50%;background:var(--danger);border:3px solid #fff;display:grid;place-items:center;box-shadow:0 2px 8px #0008}
+.cam-ic.user{background:#ff8a00}
+.cam-ic svg{width:16px;height:16px}
+.me-ic{width:22px;height:22px;border-radius:50%;background:#1e90ff;border:4px solid #fff;box-shadow:0 0 0 6px rgba(30,144,255,.25)}
+.leaflet-popup-content{font-family:Tajawal,sans-serif;text-align:right;direction:rtl}
+.pop a,.pop button{display:inline-block;margin-top:6px;margin-inline-end:6px;padding:6px 10px;border-radius:8px;background:#1a73e8;color:#fff!important;text-decoration:none;font-size:14px;min-height:0}
+.pop button{background:#c0392b}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="top">
+  <div id="speedBox" class="card"><div id="speed">0</div><div class="unit">كم/س</div></div>
+  <div id="status" class="card"><div id="nearTxt">اضغط «ابدأ القيادة»</div><div id="subTxt">لم يتم تحميل الكاميرات بعد</div></div>
+</div>
+
+<div id="alert" role="alert"><span id="alertTitle">⚠ كاميرا رصد آلي</span><b id="alertDist">0 م</b><span id="alertSub"></span></div>
+
+<div class="bottom">
+  <button id="startBtn">ابدأ القيادة</button>
+  <button id="centerBtn">موقعي</button>
+  <button id="addBtn">إضافة كاميرا</button>
+  <button id="setBtn">الإعدادات</button>
+</div>
+
+<div id="sheet"><div class="card">
+  <h2>الإعدادات</h2>
+  <div class="row"><label for="dist">مسافة التنبيه (متر)</label><input id="dist" type="number" min="100" max="3000" step="50" value="600"></div>
+  <div class="row"><label for="voice">تنبيه صوتي (نطق عربي)</label><input id="voice" type="checkbox" checked></div>
+  <div class="row"><label for="beep">صفارة تنبيه</label><input id="beep" type="checkbox" checked></div>
+  <div class="row"><label for="ahead">نبّه فقط إذا كانت الكاميرا أمامي</label><input id="ahead" type="checkbox" checked></div>
+  <div class="row"><label for="osm">جلب الكاميرات تلقائياً من OpenStreetMap</label><input id="osm" type="checkbox" checked></div>
+  <div class="row" style="flex-wrap:wrap"><label for="gkey">مفتاح Google Maps API (اختياري – لعرض خرائط Google)</label><input id="gkey" type="text" placeholder="AIza..." autocomplete="off"></div>
+  <p class="note">بدون مفتاح يعمل التطبيق بخريطة OpenStreetMap، وكل كاميرا فيها زر «فتح في Google Maps» للملاحة. بعد إدخال المفتاح أعد تحميل الصفحة.</p>
+  <div class="btns">
+    <button id="reloadCams">تحديث الكاميرات</button>
+    <button id="exportBtn">نسخ كاميراتي</button>
+    <button id="importBtn">استيراد</button>
+    <button id="closeSet" style="background:var(--acc);color:#111;font-weight:700">حفظ وإغلاق</button>
+  </div>
+  <p class="note">للاستيراد: الصق قائمة JSON بالشكل [{"lat":24.7,"lon":46.6,"name":"..."}]</p>
+  <textarea id="io" aria-label="بيانات الكاميرات"></textarea>
+  <p class="note">مصدر الكاميرات: بيانات OpenStreetMap المفتوحة (highway=speed_camera) + الكاميرات التي تضيفها بنفسك. قد لا تكون البيانات كاملة أو محدّثة؛ التزم دائماً بالسرعة المحددة.</p>
+</div></div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const LS = {
+  get(k, d){ try{ const v = localStorage.getItem('radar.'+k); return v==null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('radar.'+k, JSON.stringify(v)); }catch(e){} }
+};
+
+// ---------- settings ----------
+const S = Object.assign({dist:600, voice:true, beep:true, ahead:true, osm:true, gkey:''}, LS.get('settings', {}));
+const fields = ['dist','voice','beep','ahead','osm','gkey'];
+function fillSettings(){ for(const f of fields){ const e=$(f); if(e.type==='checkbox') e.checked=S[f]; else e.value=S[f]; } }
+function readSettings(){ for(const f of fields){ const e=$(f); S[f] = e.type==='checkbox' ? e.checked : (e.type==='number' ? +e.value||600 : e.value.trim()); } LS.set('settings', S); }
+fillSettings();
+
+// ---------- helpers ----------
+const R = 6371000, rad = d => d*Math.PI/180, deg = r => r*180/Math.PI;
+function dist(a, b){ const dLat=rad(b.lat-a.lat), dLon=rad(b.lon-a.lon); const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+function bearing(a, b){ const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat)); const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon)); return (deg(Math.atan2(y,x))+360)%360; }
+const angDiff = (a, b) => { const d=Math.abs(a-b)%360; return d>180 ? 360-d : d; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDist = m => m >= 1000 ? (m/1000).toFixed(1)+' كم' : Math.round(m/10)*10+' م';
+let toastT;
+function toast(t){ const e=$('toast'); e.textContent=t; e.style.display='block'; clearTimeout(toastT); toastT=setTimeout(()=>e.style.display='none', 2600); }
+const gmapsLink = c => `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
+const gmapsNav  = c => `https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}&travelmode=driving`;
+
+// ---------- data ----------
+let osmCams = LS.get('osmCams', []);           // [{id,lat,lon,maxspeed,name}]
+let userCams = LS.get('userCams', []);         // [{id,lat,lon,name}]
+let lastFetch = LS.get('lastFetch', null);     // {lat,lon,t}
+const allCams = () => osmCams.concat(userCams);
+
+async function fetchOSM(center, force){
+  if(!S.osm) return;
+  if(!force && lastFetch && dist(lastFetch, center) < 15000 && Date.now()-lastFetch.t < 7*864e5) return;
+  $('subTxt').textContent = 'جاري تحميل الكاميرات…';
+  const r = 40000; // 40 km
+  const q = `[out:json][timeout:25];(node["highway"="speed_camera"](around:${r},${center.lat},${center.lon});node["enforcement"="maxspeed"](around:${r},${center.lat},${center.lon});node["speed_camera"](around:${r},${center.lat},${center.lon}););out body;`;
+  const urls = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  for(const u of urls){
+    try{
+      const res = await fetch(u, {method:'POST', body:'data='+encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+      if(!res.ok) continue;
+      const j = await res.json();
+      const seen = new Set();
+      osmCams = j.elements.filter(e => e.lat != null && !seen.has(e.id) && seen.add(e.id)).map(e => ({
+        id:'osm'+e.id, lat:e.lat, lon:e.lon,
+        maxspeed: (e.tags && (e.tags.maxspeed || e.tags['maxspeed:forward'])) || '',
+        name: (e.tags && (e.tags['name:ar'] || e.tags.name)) || 'كاميرا رصد آلي', src:'osm'
+      }));
+      lastFetch = {lat:center.lat, lon:center.lon, t:Date.now()};
+      LS.set('osmCams', osmCams); LS.set('lastFetch', lastFetch);
+      drawCams(); toast(`تم تحميل ${osmCams.length} كاميرا في نطاق 40 كم`);
+      return;
+    }catch(e){}
+  }
+  toast('تعذر تحميل الكاميرات من الإنترنت – سيتم استخدام المحفوظ');
+}
+
+// ---------- map layer (Leaflet or Google) ----------
+const camSvg = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M4 7h11l3-3v16l-3-3H4z"/></svg>';
+let M; // adapter
+function leafletAdapter(){
+  const map = L.map('map', {zoomControl:false, attributionControl:true}).setView([24.7136, 46.6753], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  let me, follow = true;
+  map.on('dragstart', () => follow = false);
+  return {
+    onClick(fn){ map.on('click', e => fn(e.latlng.lat, e.latlng.lng)); },
+    setMe(p){ if(!me) me = L.marker([p.lat,p.lon], {icon:L.divIcon({className:'', html:'<div class="me-ic"></div>', iconSize:[22,22]}), zIndexOffset:1000}).addTo(map); else me.setLatLng([p.lat,p.lon]); if(follow) map.setView([p.lat,p.lon], Math.max(map.getZoom(), 15)); },
+    center(p){ follow = true; map.setView([p.lat,p.lon], 16); },
+    clear(){ layer.clearLayers(); },
+    add(c, html){ L.marker([c.lat,c.lon], {icon:L.divIcon({className:'', html:`<div class="cam-ic ${c.src==='user'?'user':''}">${camSvg}</div>`, iconSize:[30,30], iconAnchor:[15,15]})}).bindPopup(html).addTo(layer); },
+    close(){ map.closePopup(); }
+  };
+}
+function googleAdapter(){
+  const map = new google.maps.Map($('map'), {center:{lat:24.7136,lng:46.6753}, zoom:12, disableDefaultUI:true, gestureHandling:'greedy'});
+  let marks = [], me, follow = true;
+  const info = new google.maps.InfoWindow();
+  map.addListener('dragstart', () => follow = false);
+  const ic = (color, s) => ({path:google.maps.SymbolPath.CIRCLE, scale:s, fillColor:color, fillOpacity:1, strokeColor:'#fff', strokeWeight:3});
+  return {
+    onClick(fn){ map.addListener('click', e => fn(e.latLng.lat(), e.latLng.lng())); },
+    setMe(p){ const pos={lat:p.lat,lng:p.lon}; if(!me) me = new google.maps.Marker({map, position:pos, icon:ic('#1e90ff',9), zIndex:999}); else me.setPosition(pos); if(follow){ map.panTo(pos); if(map.getZoom()<15) map.setZoom(15); } },
+    center(p){ follow = true; map.panTo({lat:p.lat,lng:p.lon}); map.setZoom(16); },
+    clear(){ marks.forEach(m => m.setMap(null)); marks = []; },
+    add(c, html){ const m = new google.maps.Marker({map, position:{lat:c.lat,lng:c.lon}, icon:ic(c.src==='user'?'#ff8a00':'#ff3b3b',11), title:c.name}); m.addListener('click', () => { info.setContent(html); info.open({map, anchor:m}); }); marks.push(m); },
+    close(){ info.close(); }
+  };
+}
+
+function popupHtml(c){
+  return `<div class="pop"><b>${esc(c.name)}</b>${c.maxspeed ? `<br>السرعة المحددة: ${esc(c.maxspeed)} كم/س` : ''}<br><small>${c.src==='user'?'أضفتها أنت':'OpenStreetMap'}</small><br>
+  <a href="${gmapsLink(c)}" target="_blank" rel="noopener">فتح في Google Maps</a>${c.src==='user' ? `<button data-del="${esc(c.id)}">حذف</button>` : ''}</div>`;
+}
+function drawCams(){ if(!M) return; M.clear(); for(const c of allCams()) M.add(c, popupHtml(c)); updateStatus(); }
+
+document.addEventListener('click', e => {
+  const id = e.target.dataset && e.target.dataset.del;
+  if(!id) return;
+  userCams = userCams.filter(c => c.id !== id); LS.set('userCams', userCams); M.close(); drawCams(); toast('تم حذف الكاميرا');
+});
+
+// ---------- adding cameras ----------
+let addMode = false;
+$('addBtn').onclick = () => {
+  addMode = !addMode; $('addBtn').classList.toggle('on', addMode);
+  toast(addMode ? 'اضغط على الخريطة لوضع الكاميرا' : 'تم إلغاء الإضافة');
+};
+function onMapClick(lat, lon){
+  if(!addMode) return;
+  const c = {id:'u'+Date.now(), lat, lon, name:'كاميرا مضافة', src:'user'};
+  userCams.push(c); LS.set('userCams', userCams);
+  addMode = false; $('addBtn').classList.remove('on'); drawCams(); toast('تمت إضافة الكاميرا ✔');
+}
+
+// ---------- alerts ----------
+let audioCtx;
+function beep(){
+  if(!S.beep) return;
+  try{
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    [0, .25, .5].forEach(t => { const o=audioCtx.createOscillator(), g=audioCtx.createGain(); o.frequency.value=1150; o.connect(g); g.connect(audioCtx.destination); g.gain.setValueAtTime(.35, audioCtx.currentTime+t); g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime+t+.2); o.start(audioCtx.currentTime+t); o.stop(audioCtx.currentTime+t+.22); });
+  }catch(e){}
+}
+function say(t){
+  if(!S.voice || !('speechSynthesis' in window)) return;
+  try{ speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang='ar-SA'; u.rate=1; speechSynthesis.speak(u); }catch(e){}
+}
+const alerted = new Map(); // camId -> stage (1 = far warning, 2 = near)
+
+// ---------- GPS tracking ----------
+let watchId = null, pos = null, prev = null, heading = null, wakeLock = null;
+
+function updateStatus(){
+  if(!pos){ $('subTxt').textContent = `${allCams().length} كاميرا محفوظة`; return; }
+  let best = null;
+  for(const c of allCams()){
+    const d = dist(pos, c);
+    if(S.ahead && heading != null && pos.speed > 2 && angDiff(bearing(pos, c), heading) > 50 && d > 60) continue;
+    if(!best || d < best.d) best = {c, d};
+  }
+  if(!best){ $('nearTxt').textContent = 'لا توجد كاميرات أمامك'; $('subTxt').textContent = `${allCams().length} كاميرا في القاعدة`; hideAlert(); return; }
+  $('nearTxt').textContent = 'أقرب كاميرا: ' + fmtDist(best.d);
+  $('subTxt').textContent = best.c.maxspeed ? `السرعة المحددة ${best.c.maxspeed} كم/س` : best.c.name;
+  checkAlert(best);
+}
+function hideAlert(){ $('alert').classList.remove('on'); }
+function checkAlert({c, d}){
+  // reset cameras we've passed / moved away from
+  for(const [id] of alerted){ const cam = allCams().find(x => x.id === id); if(!cam || dist(pos, cam) > S.dist + 300) alerted.delete(id); }
+  if(d > S.dist || watchId == null){ hideAlert(); return; }
+  $('alert').classList.add('on');
+  $('alertDist').textContent = fmtDist(d);
+  const spd = Math.round((pos.speed||0)*3.6);
+  $('alertSub').textContent = c.maxspeed ? `الحد ${c.maxspeed} كم/س — سرعتك ${spd}` : `سرعتك ${spd} كم/س`;
+  const stage = alerted.get(c.id) || 0;
+  if(stage < 1){
+    alerted.set(c.id, 1); beep(); navigator.vibrate && navigator.vibrate([300,150,300]);
+    say(`تنبيه. كاميرا رصد آلي بعد ${Math.round(d/50)*50} متر` + (c.maxspeed ? `. السرعة المحددة ${c.maxspeed}` : ''));
+  } else if(stage < 2 && d < 200){
+    alerted.set(c.id, 2); beep(); navigator.vibrate && navigator.vibrate(500);
+    if(c.maxspeed && spd > +c.maxspeed) say('خفف السرعة');
+  }
+}
+
+function onPos(p){
+  const cur = {lat:p.coords.latitude, lon:p.coords.longitude, speed:p.coords.speed, t:p.timestamp};
+  if(cur.speed == null && prev){ const dt=(cur.t-prev.t)/1000; if(dt>0) cur.speed = dist(prev, cur)/dt; }
+  if(p.coords.heading != null && !isNaN(p.coords.heading) && cur.speed > 1) heading = p.coords.heading;
+  else if(prev && dist(prev, cur) > 8) heading = bearing(prev, cur);
+  prev = cur; pos = cur;
+  $('speed').textContent = Math.round((cur.speed||0)*3.6);
+  M && M.setMe(cur);
+  fetchOSM(cur);
+  updateStatus();
+}
+function onErr(e){
+  const m = {1:'تم رفض إذن الموقع. فعّله من إعدادات المتصفح', 2:'تعذر تحديد الموقع', 3:'انتهت مهلة تحديد الموقع'}[e.code] || 'خطأ في الموقع';
+  if(e.code === 1 || !pos) toast(m);
+  if(e.code === 1) stop();
+}
+async function start(){
+  if(!('geolocation' in navigator)){ toast('المتصفح لا يدعم تحديد الموقع'); return; }
+  if(!window.isSecureContext) toast('تحديد الموقع يحتاج رابط https');
+  beep(); // unlock audio on user gesture
+  say(' ');
+  watchId = navigator.geolocation.watchPosition(onPos, onErr, {enableHighAccuracy:true, maximumAge:1000, timeout:15000});
+  $('startBtn').textContent = 'إيقاف'; $('startBtn').classList.add('on');
+  try{ wakeLock = await navigator.wakeLock?.request('screen'); }catch(e){}
+}
+function stop(){
+  if(watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; hideAlert();
+  $('startBtn').textContent = 'ابدأ القيادة'; $('startBtn').classList.remove('on');
+  try{ wakeLock && wakeLock.release(); }catch(e){} wakeLock = null;
+}
+document.addEventListener('visibilitychange', async () => { if(watchId != null && document.visibilityState === 'visible'){ try{ wakeLock = await navigator.wakeLock?.request('screen'); }catch(e){} } });
+
+$('startBtn').onclick = () => watchId == null ? start() : stop();
+$('centerBtn').onclick = () => {
+  if(pos) return M.center(pos);
+  navigator.geolocation?.getCurrentPosition(p => { onPos(p); M.center(pos); }, onErr, {enableHighAccuracy:true, timeout:15000});
+};
+
+// ---------- settings sheet ----------
+$('setBtn').onclick = () => { fillSettings(); $('sheet').classList.add('on'); };
+$('closeSet').onclick = () => { const oldKey = S.gkey; readSettings(); $('sheet').classList.remove('on'); updateStatus(); if(oldKey !== S.gkey) toast('أعد تحميل الصفحة لتطبيق مفتاح Google'); };
+$('sheet').onclick = e => { if(e.target.id === 'sheet') $('sheet').classList.remove('on'); };
+$('reloadCams').onclick = () => { if(!pos){ toast('ابدأ القيادة أو اضغط «موقعي» أولاً'); return; } fetchOSM(pos, true); };
+$('exportBtn').onclick = async () => {
+  const t = JSON.stringify(userCams.map(({lat,lon,name}) => ({lat,lon,name})));
+  $('io').value = t;
+  try{ await navigator.clipboard.writeText(t); toast('تم النسخ'); }catch(e){ toast('انسخ النص من المربع'); }
+};
+$('importBtn').onclick = () => {
+  try{
+    const arr = JSON.parse($('io').value);
+    let n = 0;
+    for(const c of arr){ const lat=+c.lat, lon=+(c.lon ?? c.lng); if(isFinite(lat) && isFinite(lon)){ userCams.push({id:'u'+Date.now()+'_'+n, lat, lon, name:String(c.name||'كاميرا مستوردة'), maxspeed:c.maxspeed?String(c.maxspeed):'', src:'user'}); n++; } }
+    LS.set('userCams', userCams); drawCams(); toast(`تم استيراد ${n} كاميرا`);
+  }catch(e){ toast('صيغة غير صحيحة'); }
+};
+
+// ---------- boot ----------
+function boot(adapter){ M = adapter(); M.onClick(onMapClick); drawCams(); }
+if(S.gkey){
+  window.__gmReady = () => boot(googleAdapter);
+  const s = document.createElement('script');
+  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(S.gkey)}&language=ar&region=SA&callback=__gmReady`;
+  s.onerror = () => { toast('تعذر تحميل Google Maps – استخدام OpenStreetMap'); boot(leafletAdapter); };
+  document.head.appendChild(s);
+} else boot(leafletAdapter);
+}
+</script>
+</body>
+</html>
