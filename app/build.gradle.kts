@@ -9,8 +9,8 @@ android {
         applicationId = "app.radar.alert"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     // Release signing: the key comes from environment variables (GitHub secrets in CI),
     // so every published version has the same signature and installs as an update.

@@ -169,7 +169,7 @@ object CamStore {
                     "node[\"highway\"=\"speed_camera\"](around:$r,$lat,$lon);" +
                     "node[\"enforcement\"=\"maxspeed\"](around:$r,$lat,$lon);" +
                     "node[\"speed_camera\"](around:$r,$lat,$lon););out body;"
-            for (u in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")) {
+            for (u in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter")) {
                 try {
                     val c = URL(u).openConnection() as HttpURLConnection
                     c.connectTimeout = 15000; c.readTimeout = 30000

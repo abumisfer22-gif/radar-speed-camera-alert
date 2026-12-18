@@ -223,6 +223,41 @@ class MainActivity : Activity() {
         if (on) toast("اضغط على الخريطة مكان الكاميرا")
     }
 
+    /** Best position we know: the running service, the drawn marker, or the phone's last known fix. */
+    private fun knownLocation(): Pair<Double, Double>? {
+        AlertService.last?.takeIf { it.lat != 0.0 }?.let { return it.lat to it.lon }
+        if (meLayer.hasFix) return meLayer.position.latitude to meLayer.position.longitude
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        return try {
+            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+                .maxByOrNull { it.time }?.let { it.latitude to it.longitude }
+        } catch (e: SecurityException) { null }
+    }
+
+    private fun refreshAll() {
+        val loc = knownLocation()
+        val dlg = AlertDialog.Builder(this).setTitle("تحديث الكاميرات")
+            .setMessage("جاري التحميل…").setPositiveButton("حسناً", null).show()
+        var comm: String? = null
+        var osm: String? = if (loc == null) "OpenStreetMap: موقعك غير معروف – اضغط «تشغيل الرادار» وانتظر تحديد موقعك ثم أعد المحاولة" else null
+        fun show() {
+            dlg.setMessage(listOf(osm ?: "OpenStreetMap: جاري التحميل…", comm ?: "القاعدة المشتركة: جاري التحميل…",
+                "المجموع: ${CamStore.all.size} كاميرا").joinToString("\n\n"))
+        }
+        CamStore.refreshCommunity(this, true) { n ->
+            comm = if (n == null) "القاعدة المشتركة: تعذر الاتصال" else "القاعدة المشتركة: $n كاميرا"
+            show()
+        }
+        if (loc != null) CamStore.refresh(this, loc.first, loc.second, true) { n ->
+            osm = if (n == null) "OpenStreetMap: تعذر الاتصال بالخادم – تأكد من الإنترنت وأعد المحاولة"
+                  else "OpenStreetMap: $n كاميرا حولك (40 كم)"
+            show()
+        }
+        show()
+    }
+
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     private fun centerOn(lat: Double, lon: Double) {
@@ -331,11 +366,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
                 0 -> {
-                    toast("جاري التحميل…")
-                    CamStore.refreshCommunity(this, true) { n -> if (n != null) toast("القاعدة المشتركة: $n كاميرا") }
-                    AlertService.last?.takeIf { it.lat != 0.0 }?.let { s ->
-                        CamStore.refresh(this, s.lat, s.lon, true) { n -> toast(if (n == null) "تعذر التحميل" else "تم تحميل $n كاميرا من OpenStreetMap") }
-                    }
+                    refreshAll()
                 }
                 3 -> carSetup()
                 1 -> {
