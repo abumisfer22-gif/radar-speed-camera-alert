@@ -38,6 +38,12 @@ jobs:
             exit 1
           fi
           echo "Keystore SHA-256: $(sha256sum "$RUNNER_TEMP/radar.jks" | cut -c1-16)"
+          RADAR_KEYSTORE_PASSWORD=$(printf '%s' "$RADAR_KEYSTORE_PASSWORD" | tr -d ' \r\n\t')
+          if ! keytool -list -keystore "$RUNNER_TEMP/radar.jks" -storepass "$RADAR_KEYSTORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::RADAR_KEYSTORE_PASSWORD is wrong (it has ${#RADAR_KEYSTORE_PASSWORD} characters, expected 24). Paste the content of RADAR_KEYSTORE_PASSWORD.txt again."
+            exit 1
+          fi
+          export RADAR_KEYSTORE_PASSWORD
           export RADAR_KEYSTORE_FILE="$RUNNER_TEMP/radar.jks"
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk Radar.apk
