@@ -28,7 +28,9 @@ import java.util.Locale
 data class DriveState(
     val lat: Double, val lon: Double, val speedKmh: Int,
     val near: Cam?, val nearDist: Double, val alerting: Boolean,
-    val heading: Double? = null
+    val heading: Double? = null,
+    /** Speed limit of the road you are on (OpenStreetMap), km/h */
+    val roadLimit: Int? = null
 )
 
 /**
@@ -39,9 +41,13 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
 
     companion object {
         @Volatile var running = false; private set
-        var listener: ((DriveState) -> Unit)? = null
+        /** Screens that want live updates (phone screen, Android Auto). */
+        val listeners = java.util.concurrent.CopyOnWriteArraySet<(DriveState) -> Unit>()
         var last: DriveState? = null; private set
         const val STOP = "stop"
+        /** Set when the car's Bluetooth started the service, so disconnecting it may stop it. */
+        const val EXTRA_BY_CAR = "byCar"
+        @Volatile var startedByCar = false
         private const val CH_DRIVE = "drive"
         private const val CH_ALERT = "alert"
         private const val N_DRIVE = 1
@@ -91,6 +97,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        if (!running) startedByCar = intent?.getBooleanExtra(EXTRA_BY_CAR, false) == true
         val n = driveNotif("جاري البحث عن إشارة GPS…")
         if (Build.VERSION.SDK_INT >= 29) startForeground(N_DRIVE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         else startForeground(N_DRIVE, n)
@@ -102,6 +109,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
                     lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
             } catch (e: Exception) { }
             showBubble()
+            CamStore.refreshCommunity(this)
         }
         return START_STICKY
     }
@@ -114,7 +122,9 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         tone?.release(); tone = null
         nm.cancel(N_ALERT)
         last = null
-        listener?.invoke(DriveState(0.0, 0.0, 0, null, 0.0, false))
+        startedByCar = false
+        RoadLimit.reset()
+        listeners.forEach { it(DriveState(0.0, 0.0, 0, null, 0.0, false)) }
         super.onDestroy()
     }
 
@@ -134,6 +144,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         prev = l
 
         CamStore.refresh(this, l.latitude, l.longitude, false)
+        if (prefs.getBoolean("roadLimit", true) && l.provider == LocationManager.GPS_PROVIDER) RoadLimit.update(l.latitude, l.longitude, heading)
         evaluate(l.latitude, l.longitude, speed)
     }
 
@@ -163,11 +174,13 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
             else -> "أقرب كاميرا ${Geo.fmt(bestD)}" + (best.maxspeed?.let { " • الحد $it" } ?: "")
         }
         if (text != lastNotifText) { lastNotifText = text; nm.notify(N_DRIVE, driveNotif(text)) }
-        updateBubble(kmh, best, bestD, alerting)
+        val road = if (prefs.getBoolean("roadLimit", true)) RoadLimit.current else null
+        checkSpeeding(kmh, road, alerting)
+        updateBubble(kmh, best, bestD, alerting, road)
 
-        val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading)
+        val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading, road)
         last = s
-        listener?.invoke(s)
+        listeners.forEach { it(s) }
     }
 
     private fun warn(c: Cam, d: Double, kmh: Int) {
@@ -188,6 +201,21 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
             beep(); vibrate(longArrayOf(0, 500))
             val lim = c.maxspeed
             if (lim != null && kmh > lim) say("خفف السرعة")
+        }
+    }
+
+    private var overCount = 0
+    private var lastSpeedWarn = 0L
+
+    /** Warns once in a while when you stay above the road's limit (5 km/h margin). */
+    private fun checkSpeeding(kmh: Int, limit: Int?, cameraAlert: Boolean) {
+        if (limit == null || !prefs.getBoolean("speedWarn", true)) { overCount = 0; return }
+        if (kmh > limit + 5) overCount++ else overCount = 0
+        val now = System.currentTimeMillis()
+        if (overCount >= 4 && !cameraAlert && now - lastSpeedWarn > 45000) {
+            lastSpeedWarn = now
+            beep()
+            say("تجاوزت السرعة المحددة. الحد $limit")
         }
     }
 
@@ -251,12 +279,17 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
 
     private fun hideBubble() { bubble?.let { try { wm?.removeView(it) } catch (e: Exception) { } }; bubble = null }
 
-    private fun updateBubble(kmh: Int, c: Cam?, d: Double, alerting: Boolean) {
+    private fun updateBubble(kmh: Int, c: Cam?, d: Double, alerting: Boolean, road: Int?) {
         val b = bubble ?: return
-        b.text = if (alerting && c != null) "كاميرا ${Geo.fmt(d)}" + (c.maxspeed?.let { "\nالحد $it • سرعتك $kmh" } ?: "\nسرعتك $kmh")
-                 else "$kmh كم/س" + (c?.let { "\nكاميرا ${Geo.fmt(d)}" } ?: "")
+        b.text = if (alerting && c != null) "كاميرا ${Geo.fmt(d)}" + ((c.maxspeed ?: road)?.let { "\nالحد $it • سرعتك $kmh" } ?: "\nسرعتك $kmh")
+                 else "$kmh كم/س" + (road?.let { " • الحد $it" } ?: "") + (c?.let { "\nكاميرا ${Geo.fmt(d)}" } ?: "")
         b.textSize = if (alerting) 19f else 15f
         b.setCompoundDrawablesRelativeWithIntrinsicBounds(if (alerting) R.drawable.ic_cam else 0, 0, 0, 0)
-        (b.background as GradientDrawable).setColor(if (alerting) 0xF2FF3B30.toInt() else 0xF0172235.toInt())
+        val speeding = road != null && kmh > road + 5
+        (b.background as GradientDrawable).setColor(when {
+            alerting -> 0xF2FF3B30.toInt()
+            speeding -> 0xF2C2410C.toInt()
+            else -> 0xF0172235.toInt()
+        })
     }
 }

@@ -1,0 +1,43 @@
+name: Approve camera
+
+# When the owner adds the "approved" label to a camera issue, the camera is added to
+# cameras/cameras.json and reaches every user of the app.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: cameras
+  cancel-in-progress: false
+
+jobs:
+  add:
+    if: github.event.label.name == 'approved'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Add camera
+        id: add
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python3 scripts/add_camera.py
+      - name: Commit
+        if: steps.add.outputs.added == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cameras/cameras.json
+          git commit -m "Add camera from #${{ github.event.issue.number }}"
+          git push
+      - name: Reply and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ steps.add.outputs.message }}
+        run: |
+          gh issue comment ${{ github.event.issue.number }} -R ${{ github.repository }} --body "$MSG"
+          gh issue close ${{ github.event.issue.number }} -R ${{ github.repository }}

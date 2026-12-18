@@ -1,0 +1,42 @@
+name: اقتراح كاميرا
+description: أضف كاميرا رصد آلي إلى قاعدة رادار المشتركة
+title: "كاميرا جديدة"
+labels: ["camera"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        شكراً لمساهمتك! بعد المراجعة والموافقة تُضاف الكاميرا تلقائياً وتظهر لكل مستخدمي رادار.
+  - type: input
+    id: lat
+    attributes:
+      label: خط العرض (lat)
+      placeholder: "24.713600"
+    validations:
+      required: true
+  - type: input
+    id: lon
+    attributes:
+      label: خط الطول (lon)
+      placeholder: "46.675300"
+    validations:
+      required: true
+  - type: input
+    id: maxspeed
+    attributes:
+      label: السرعة المحددة كم/س (maxspeed)
+      placeholder: "80"
+  - type: dropdown
+    id: type
+    attributes:
+      label: نوع الكاميرا (type)
+      options:
+        - ثابتة
+        - متوسط سرعة
+        - إشارة مرور
+        - غير متأكد
+  - type: textarea
+    id: notes
+    attributes:
+      label: ملاحظات (notes)
+      description: مثلاً اسم الطريق أو الاتجاه

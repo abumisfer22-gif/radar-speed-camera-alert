@@ -3,7 +3,6 @@ name: Build APK
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
   release:
@@ -22,14 +21,34 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build
-        run: ./gradlew assembleDebug --no-daemon
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Radar.apk
+
+      # The signing key lives in the repository secrets, so every version has the same signature
+      # and installs as an update over the previous one.
+      - name: Build signed APK
+        if: ${{ env.KS != '' }}
+        env:
+          KS: ${{ secrets.RADAR_KEYSTORE_BASE64 }}
+          RADAR_KEYSTORE_PASSWORD: ${{ secrets.RADAR_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/radar.jks"
+          export RADAR_KEYSTORE_FILE="$RUNNER_TEMP/radar.jks"
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk Radar.apk
+
+      - name: Build debug APK (no signing key in secrets)
+        if: ${{ env.KS == '' }}
+        env:
+          KS: ${{ secrets.RADAR_KEYSTORE_BASE64 }}
+        run: |
+          echo "::warning::RADAR_KEYSTORE_BASE64 secret is missing: building a debug-signed APK"
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk Radar.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Radar-apk
           path: Radar.apk
+
       - name: Attach APK to release
         if: github.event_name == 'release'
         env:

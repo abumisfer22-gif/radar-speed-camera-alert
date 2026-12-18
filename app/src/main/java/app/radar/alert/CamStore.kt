@@ -18,7 +18,8 @@ data class Cam(
     val lon: Double,
     val maxspeed: Int?,
     val name: String,
-    val user: Boolean
+    val user: Boolean,
+    val community: Boolean = false
 )
 
 data class Pt(val lat: Double, val lon: Double)
@@ -45,7 +46,16 @@ object Geo {
 object CamStore {
     @Volatile var osm: List<Cam> = emptyList(); private set
     @Volatile var user: List<Cam> = emptyList(); private set
-    val all: List<Cam> get() = osm + user
+    /** Shared list approved by the project owner (cameras/cameras.json in the GitHub repo). */
+    @Volatile var community: List<Cam> = emptyList(); private set
+    @Volatile var all: List<Cam> = emptyList(); private set
+
+    private fun rebuild() {
+        val o = osm
+        // drop community cameras that OpenStreetMap already has (within 40 m)
+        val extra = community.filter { c -> o.none { Geo.dist(it.lat, it.lon, c.lat, c.lon) < 40 } }
+        all = o + extra + user
+    }
     var onChange: (() -> Unit)? = null
 
     private val io = Executors.newSingleThreadExecutor()
@@ -58,6 +68,8 @@ object CamStore {
         loaded = true
         osm = read(File(ctx.filesDir, "osm.json"), false)
         user = read(File(ctx.filesDir, "user.json"), true)
+        community = read(File(ctx.filesDir, "community.json"), false).mapIndexed { i, c -> c.copy(id = "c$i", community = true) }
+        rebuild()
     }
 
     private fun read(f: File, isUser: Boolean): List<Cam> = try {
@@ -73,7 +85,7 @@ object CamStore {
             o.optString("id", (if (isUser) "u" else "o") + i + "_" + System.nanoTime()),
             lat, lon,
             o.optString("maxspeed").filter { it.isDigit() }.toIntOrNull(),
-            o.optString("name").ifBlank { if (isUser) "كاميرا مضافة" else "كاميرا رصد آلي" },
+            o.optString("name").ifBlank { o.optString("type").ifBlank { if (isUser) "كاميرا مضافة" else "كاميرا رصد آلي" } },
             isUser
         )
     }
@@ -92,12 +104,12 @@ object CamStore {
 
     fun addUser(ctx: Context, lat: Double, lon: Double, maxspeed: Int?) {
         user = user + Cam("u" + System.currentTimeMillis(), lat, lon, maxspeed, "كاميرا مضافة", true)
-        saveUser(ctx); onChange?.invoke()
+        saveUser(ctx); rebuild(); onChange?.invoke()
     }
 
     fun removeUser(ctx: Context, id: String) {
         user = user.filter { it.id != id }
-        saveUser(ctx); onChange?.invoke()
+        saveUser(ctx); rebuild(); onChange?.invoke()
     }
 
     fun exportUser(): String = toJson(user)
@@ -105,8 +117,38 @@ object CamStore {
     fun importUser(ctx: Context, text: String): Int {
         val added = parse(JSONArray(text), true).mapIndexed { i, c -> c.copy(id = "u" + System.currentTimeMillis() + "_" + i) }
         user = user + added
-        saveUser(ctx); onChange?.invoke()
+        saveUser(ctx); rebuild(); onChange?.invoke()
         return added.size
+    }
+
+    @Volatile private var fetchingCommunity = false
+
+    /** Downloads the shared camera list from GitHub, at most every 6 hours (or when forced). */
+    fun refreshCommunity(ctx: Context, force: Boolean = false, done: ((Int?) -> Unit)? = null) {
+        val p = ctx.getSharedPreferences("radar", Context.MODE_PRIVATE)
+        if (!force && System.currentTimeMillis() - p.getLong("cT", 0) < 6 * 3600000L) return
+        if (fetchingCommunity) return
+        fetchingCommunity = true
+        val app = ctx.applicationContext
+        io.execute {
+            var n: Int? = null
+            try {
+                val c = URL(Config.COMMUNITY_URL + "?t=" + System.currentTimeMillis() / 600000).openConnection() as HttpURLConnection
+                c.connectTimeout = 15000; c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", "RadarAlertApp/1.1")
+                if (c.responseCode == 200) {
+                    val text = c.inputStream.bufferedReader().readText()
+                    val list = parse(JSONArray(text), false).mapIndexed { i, cam -> cam.copy(id = "c$i", community = true) }
+                    File(app.filesDir, "community.json").writeText(text)
+                    p.edit().putLong("cT", System.currentTimeMillis()).apply()
+                    community = list
+                    rebuild()
+                    n = list.size
+                }
+            } catch (e: Exception) { }
+            fetchingCommunity = false
+            main.post { if (n != null) onChange?.invoke(); done?.invoke(n) }
+        }
     }
 
     /** Downloads cameras within 40 km from OpenStreetMap (Overpass API), at most every 15 km of travel. */
@@ -152,6 +194,7 @@ object CamStore {
                     p.edit().putFloat("fLat", lat.toFloat()).putFloat("fLon", lon.toFloat())
                         .putLong("fT", System.currentTimeMillis()).apply()
                     osm = list
+                    rebuild()
                     count = list.size
                     break
                 } catch (e: Exception) { /* try next server */ }

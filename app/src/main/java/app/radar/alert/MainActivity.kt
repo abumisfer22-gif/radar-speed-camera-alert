@@ -3,6 +3,7 @@ package app.radar.alert
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.bluetooth.BluetoothManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -35,6 +36,8 @@ import org.osmdroid.views.overlay.Marker
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
+
+    companion object { const val ACTION_START = "app.radar.alert.START" }
 
     private lateinit var map: MapView
     private lateinit var speedTv: TextView
@@ -75,6 +78,18 @@ class MainActivity : Activity() {
         buildUi()
         CamStore.onChange = { drawCams() }
         drawCams()
+        CamStore.refreshCommunity(this)
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** "Connected to the car – tap to start" notification lands here. */
+    private fun handleIntent(i: Intent?) {
+        if (i?.action == ACTION_START && !AlertService.running) toggle(false)
     }
 
     // ---------- UI ----------
@@ -239,18 +254,32 @@ class MainActivity : Activity() {
     }
 
     private fun camDialog(c: Cam) {
-        val msg = (c.maxspeed?.let { "السرعة المحددة: $it كم/س\n" } ?: "") + (if (c.user) "أضفتها أنت" else "المصدر: OpenStreetMap")
-        val b = AlertDialog.Builder(this).setTitle(c.name).setMessage(msg)
-            .setPositiveButton("فتح في Google Maps") { _, _ ->
-                val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lon}?q=${c.lat},${c.lon}(${Uri.encode(c.name)})"))
-                i.setPackage("com.google.android.apps.maps")
-                try { startActivity(i) } catch (e: Exception) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}")))
-                }
-            }
-            .setNegativeButton("إغلاق", null)
-        if (c.user) b.setNeutralButton("حذف") { _, _ -> CamStore.removeUser(this, c.id); toast("تم الحذف") }
-        b.show()
+        val src = when { c.user -> "أضفتها أنت"; c.community -> "من قاعدة رادار المشتركة"; else -> "من OpenStreetMap" }
+        val title = c.name + (c.maxspeed?.let { " • الحد $it" } ?: "") + "\n" + src
+        val actions = mutableListOf<Pair<String, () -> Unit>>("فتح في Google Maps" to { openInMaps(c) })
+        if (c.user) {
+            actions += "شارك مع الجميع" to { shareCam(c) }
+            actions += "حذف" to { CamStore.removeUser(this, c.id); toast("تم الحذف") }
+        }
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
+            .setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun openInMaps(c: Cam) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${c.lat},${c.lon}?q=${c.lat},${c.lon}(${Uri.encode(c.name)})"))
+        i.setPackage("com.google.android.apps.maps")
+        try { startActivity(i) } catch (e: Exception) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}")))
+        }
+    }
+
+    /** Opens a prefilled GitHub form; once the owner approves it, the camera reaches every user. */
+    private fun shareCam(c: Cam) {
+        AlertDialog.Builder(this).setTitle("مشاركة الكاميرا مع الجميع")
+            .setMessage("بيفتح لك نموذج في GitHub فيه موقع الكاميرا جاهز. اضغط «Submit» (يحتاج حساب GitHub). بعد مراجعتها والموافقة عليها تظهر لكل مستخدمي رادار.")
+            .setPositiveButton("متابعة") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Config.shareUrl(c)))) }
+            .setNegativeButton("إلغاء", null).show()
     }
 
     private fun field(hint: String, value: String = "") = EditText(this).apply {
@@ -284,6 +313,8 @@ class MainActivity : Activity() {
         val ahead = check("ahead", "نبّه فقط على الكاميرات أمامي")
         val overlay = check("overlay", "فقاعة عائمة فوق Google Maps")
         val osm = check("osm", "تحميل الكاميرات تلقائياً")
+        val road = check("roadLimit", "عرض السرعة المحددة للطريق")
+        val speedWarn = check("speedWarn", "تنبيه إذا تجاوزت السرعة المحددة")
         box.addView(txt(12.5f, Ui.MUTE, 400,
             "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.")
             .apply { setLineSpacing(0f, 1.3f); setPadding(0, dp(10), 0, 0) })
@@ -292,7 +323,8 @@ class MainActivity : Activity() {
                 prefs.edit().putInt("dist", (dist.text.toString().toIntOrNull() ?: 600).coerceIn(100, 3000))
                     .putBoolean("voice", voice.isChecked).putBoolean("beep", beep.isChecked)
                     .putBoolean("ahead", ahead.isChecked).putBoolean("overlay", overlay.isChecked)
-                    .putBoolean("osm", osm.isChecked).apply()
+                    .putBoolean("osm", osm.isChecked).putBoolean("roadLimit", road.isChecked)
+                    .putBoolean("speedWarn", speedWarn.isChecked).apply()
                 if (overlay.isChecked && !Settings.canDrawOverlays(this)) askOverlay()
             }
             .setNeutralButton("المزيد") { _, _ -> more() }
@@ -300,13 +332,19 @@ class MainActivity : Activity() {
     }
 
     private fun more() {
-        val items = arrayOf("تحديث الكاميرات الآن", "نسخ كاميراتي (تصدير)", "استيراد كاميرات")
+        val car = prefs.getString("carName", null)
+        val items = arrayOf("تحديث الكاميرات الآن", "نسخ كاميراتي (تصدير)", "استيراد كاميرات",
+            if (car == null) "التشغيل التلقائي مع السيارة" else "التشغيل مع السيارة: $car")
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
-                0 -> AlertService.last?.let { s ->
+                0 -> {
                     toast("جاري التحميل…")
-                    CamStore.refresh(this, s.lat, s.lon, true) { n -> toast(if (n == null) "تعذر التحميل" else "تم تحميل $n كاميرا") }
-                } ?: toast("ابدأ القيادة أولاً لتحديد موقعك")
+                    CamStore.refreshCommunity(this, true) { n -> if (n != null) toast("القاعدة المشتركة: $n كاميرا") }
+                    AlertService.last?.takeIf { it.lat != 0.0 }?.let { s ->
+                        CamStore.refresh(this, s.lat, s.lon, true) { n -> toast(if (n == null) "تعذر التحميل" else "تم تحميل $n كاميرا من OpenStreetMap") }
+                    }
+                }
+                3 -> carSetup()
                 1 -> {
                     (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("cams", CamStore.exportUser()))
                     toast("تم النسخ – أرسلها لمن تريد")
@@ -346,8 +384,47 @@ class MainActivity : Activity() {
         if (need.isEmpty()) launch() else requestPermissions(need.toTypedArray(), 7)
     }
 
+    // ---------- auto start with the car's Bluetooth ----------
+    private fun carSetup() {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 8); return
+        }
+        val bt = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val devices = try { bt?.bondedDevices?.toList() ?: emptyList() } catch (e: SecurityException) { emptyList() }
+        if (devices.isEmpty()) { toast("ما فيه أجهزة بلوتوث مقترنة. اقرن جوالك بالسيارة أولاً"); return }
+        val names = devices.map { d -> (try { d.name } catch (e: SecurityException) { null }) ?: d.address }
+        val b = AlertDialog.Builder(this).setTitle("اختر بلوتوث السيارة")
+            .setItems(names.toTypedArray()) { _, i ->
+                prefs.edit().putString("carBt", devices[i].address).putString("carName", names[i]).apply()
+                toast("رادار بيشتغل تلقائياً مع ${names[i]}")
+                askBackgroundLocation()
+            }
+            .setNegativeButton("إلغاء", null)
+        if (prefs.getString("carBt", null) != null) b.setNeutralButton("إيقاف التشغيل التلقائي") { _, _ ->
+            prefs.edit().remove("carBt").remove("carName").apply(); toast("تم إيقاف التشغيل التلقائي")
+        }
+        b.show()
+    }
+
+    /** Needed so the GPS works when the car (not you) starts Radar with the screen off. */
+    private fun askBackgroundLocation() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED) return
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 10); return
+        }
+        AlertDialog.Builder(this).setTitle("إذن الموقع في الخلفية")
+            .setMessage("عشان يشتغل رادار لحاله لما تركب السيارة والجوال مقفول، اختر في الصفحة الجاية «السماح طوال الوقت» (Allow all the time).")
+            .setPositiveButton("متابعة") { _, _ -> requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 9) }
+            .setNegativeButton("لاحقاً", null).show()
+    }
+
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(code, perms, res)
+        when (code) {
+            8 -> { if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) carSetup() else toast("يحتاج إذن الأجهزة القريبة لمعرفة بلوتوث السيارة"); return }
+            9 -> return
+            10 -> { if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) askBackgroundLocation(); return }
+        }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) launch()
         else toast("التطبيق يحتاج إذن الموقع للتنبيه بالكاميرات")
     }
@@ -387,15 +464,16 @@ class MainActivity : Activity() {
         if (!AlertService.running) { setRunningUi(false); return }
         setRunningUi(true)
         val c = s.near
-        val lim = c?.maxspeed
+        val camLim = c?.maxspeed?.takeIf { s.nearDist < 1500 }
+        val lim = camLim ?: s.roadLimit
         speedTv.text = s.speedKmh.toString()
-        speedTv.setTextColor(if (lim != null && s.speedKmh > lim && s.nearDist < 1500) Ui.RED else Ui.INK)
+        speedTv.setTextColor(if (lim != null && s.speedKmh > lim + (if (camLim != null) 0 else 5)) Ui.RED else Ui.INK)
         if (c == null) {
             nearLabel.text = "لا توجد كاميرات أمامك"; nearTv.text = "الطريق آمن"
             subTv.text = "${CamStore.all.size} كاميرا في القاعدة"
         } else {
             nearLabel.text = "أقرب كاميرا"; nearTv.text = Geo.fmt(s.nearDist)
-            subTv.text = if (lim != null) "السرعة المحددة $lim كم/س" else c.name
+            subTv.text = c.maxspeed?.let { "حد الكاميرا $it كم/س" } ?: c.name
         }
         topSign.visibility = if (lim != null && !s.alerting) View.VISIBLE else View.GONE
         topSignTv.text = lim?.toString() ?: ""
@@ -404,8 +482,9 @@ class MainActivity : Activity() {
             alertBox.visibility = View.VISIBLE
             alertDist.text = Geo.fmt(s.nearDist)
             alertSub.text = "سرعتك ${s.speedKmh} كم/س"
-            alertSign.visibility = if (lim != null) View.VISIBLE else View.GONE
-            alertSignTv.text = lim?.toString() ?: ""
+            val aLim = c.maxspeed ?: s.roadLimit
+            alertSign.visibility = if (aLim != null) View.VISIBLE else View.GONE
+            alertSignTv.text = aLim?.toString() ?: ""
             val total = prefs.getInt("dist", 600).toDouble()
             val frac = (1 - s.nearDist / total).coerceIn(0.0, 1.0)
             (alertBar.parent as View).post {
@@ -425,16 +504,18 @@ class MainActivity : Activity() {
         map.invalidate()
     }
 
+    private val listener: (DriveState) -> Unit = { runOnUiThread { render(it) } }
+
     override fun onResume() {
         super.onResume()
         map.onResume()
-        AlertService.listener = { runOnUiThread { render(it) } }
+        AlertService.listeners.add(listener)
         AlertService.last?.let { render(it) } ?: setRunningUi(AlertService.running)
         drawCams()
     }
 
     override fun onPause() {
-        AlertService.listener = null
+        AlertService.listeners.remove(listener)
         map.onPause()
         super.onPause()
     }
