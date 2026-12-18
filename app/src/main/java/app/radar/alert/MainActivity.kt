@@ -57,8 +57,8 @@ class MainActivity : Activity() {
     private lateinit var startTv: TextView
     private lateinit var addChip: View
     private val prefs by lazy { getSharedPreferences("radar", MODE_PRIVATE) }
-    private var me: Marker? = null
-    private var lastArrowHeading = Double.NaN
+    private lateinit var meLayer: MeOverlay
+    private var zoomedIn = false
     private val camMarkers = ArrayList<Marker>()
     private var follow = true
     private var addMode = false
@@ -108,6 +108,8 @@ class MainActivity : Activity() {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean { if (!addMode) return false; askAdd(p); return true }
             override fun longPressHelper(p: GeoPoint): Boolean { askAdd(p); return true }
         }))
+        meLayer = MeOverlay(map).apply { onMove = { p -> if (follow) map.controller.setCenter(p) } }
+        map.overlays.add(meLayer)
         root.addView(map, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // ----- top card: speed | nearest camera | limit sign -----
@@ -200,7 +202,9 @@ class MainActivity : Activity() {
         }
         chip(R.drawable.ic_map, Ui.BLUE, "Google Maps") { if (AlertService.running) openGoogleMaps() else toggle(true) }
         chip(R.drawable.ic_locate, Ui.INK, "موقعي") {
-            follow = true; AlertService.last?.let { centerOn(it.lat, it.lon) } ?: toast("ابدأ القيادة لتحديد موقعك")
+            follow = true
+            if (meLayer.hasFix) { map.controller.animateTo(meLayer.position); if (map.zoomLevelDouble < 15) map.controller.setZoom(16.5) }
+            else toast("ابدأ القيادة لتحديد موقعك")
         }
         addChip = chip(R.drawable.ic_add_pin, Ui.ORANGE, "إضافة كاميرا") { setAddMode(!addMode) }
         chip(R.drawable.ic_settings, Ui.INK, "الإعدادات") { settings() }
@@ -240,17 +244,6 @@ class MainActivity : Activity() {
         }
         map.invalidate()
         if (AlertService.last == null) subTv.text = "${CamStore.all.size} كاميرا محفوظة"
-    }
-
-    /** My-position arrow, rotated to the driving direction (map is north-up). */
-    private fun arrowIcon(heading: Double?): BitmapDrawable {
-        val d = getDrawable(R.drawable.me_arrow)!!
-        val s = dp(44)
-        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(bmp)
-        cv.rotate((heading ?: 0.0).toFloat(), s / 2f, s / 2f)
-        d.setBounds(0, 0, s, s); d.draw(cv)
-        return BitmapDrawable(resources, bmp)
     }
 
     private fun camDialog(c: Cam) {
@@ -453,6 +446,7 @@ class MainActivity : Activity() {
         startTv.setTextColor(fg)
         startTv.text = if (on) "إيقاف" else "ابدأ القيادة"
         if (!on) {
+            if (::meLayer.isInitialized) meLayer.clear()
             alertBox.visibility = View.GONE; topSign.visibility = View.GONE
             speedTv.text = "0"; speedTv.setTextColor(Ui.INK)
             nearLabel.text = "رادار جاهز"; nearTv.text = "اضغط ابدأ القيادة"
@@ -492,16 +486,10 @@ class MainActivity : Activity() {
             }
         } else alertBox.visibility = View.GONE
 
-        val gp = GeoPoint(s.lat, s.lon)
-        if (me == null) {
-            me = Marker(map).apply { setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); setInfoWindow(null) }
-            map.overlays.add(me)
-        }
-        val h = s.heading ?: 0.0
-        if (me!!.icon == null || Math.abs(h - lastArrowHeading) > 3) { me!!.icon = arrowIcon(s.heading); lastArrowHeading = h }
-        me!!.position = gp
-        if (follow) centerOn(s.lat, s.lon)
-        map.invalidate()
+        // keep the position layer on top of the camera pins
+        if (map.overlays.lastOrNull() !== meLayer) { map.overlays.remove(meLayer); map.overlays.add(meLayer) }
+        meLayer.update(s.lat, s.lon, s.heading, s.accuracy, s.moving)
+        if (follow && !zoomedIn) { zoomedIn = true; map.controller.setZoom(16.5); map.controller.setCenter(GeoPoint(s.lat, s.lon)) }
     }
 
     private val listener: (DriveState) -> Unit = { runOnUiThread { render(it) } }

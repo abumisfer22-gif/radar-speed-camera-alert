@@ -22,6 +22,14 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import java.util.Locale
 
 /** What the screen shows, published by the service. */
@@ -30,7 +38,11 @@ data class DriveState(
     val near: Cam?, val nearDist: Double, val alerting: Boolean,
     val heading: Double? = null,
     /** Speed limit of the road you are on (OpenStreetMap), km/h */
-    val roadLimit: Int? = null
+    val roadLimit: Int? = null,
+    /** GPS accuracy radius in metres */
+    val accuracy: Float = 0f,
+    /** true while driving (heading is reliable) */
+    val moving: Boolean = false
 )
 
 /**
@@ -63,6 +75,11 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
     private var bubble: TextView? = null
     private var wm: WindowManager? = null
     private var prev: Location? = null
+    private var fused: FusedLocationProviderClient? = null
+    private var moving = false
+    private val fusedCb = object : LocationCallback() {
+        override fun onLocationResult(r: LocationResult) { r.lastLocation?.let { onLocationChanged(it) } }
+    }
     private var heading: Double? = null
     private val stage = HashMap<String, Int>()   // cam id -> 1 (first warning) / 2 (close)
     private var lastNotifText = ""
@@ -103,11 +120,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         else startForeground(N_DRIVE, n)
         if (!running) {
             running = true
-            try {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
-                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
-            } catch (e: Exception) { }
+            startLocation()
             showBubble()
             CamStore.refreshCommunity(this)
         }
@@ -117,6 +130,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
     override fun onDestroy() {
         running = false
         try { lm.removeUpdates(this) } catch (e: Exception) { }
+        try { fused?.removeLocationUpdates(fusedCb) } catch (e: Exception) { }
         hideBubble()
         tts?.shutdown(); tts = null
         tone?.release(); tone = null
@@ -129,26 +143,65 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
     }
 
     // ---------- location ----------
+    /**
+     * Google's fused location (GPS + Wi-Fi + motion sensors) is more accurate and steadier than raw GPS;
+     * phones without Google services fall back to GPS.
+     */
+    @SuppressLint("MissingPermission")
+    private fun startLocation() {
+        val gms = try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+        } catch (e: Exception) { false }
+        if (gms) {
+            try {
+                val f = LocationServices.getFusedLocationProviderClient(this)
+                f.requestLocationUpdates(
+                    LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                        .setMinUpdateIntervalMillis(500L)
+                        .setWaitForAccurateLocation(false)
+                        .build(),
+                    fusedCb, Looper.getMainLooper())
+                fused = f
+                return
+            } catch (e: Exception) { }
+        }
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, this, Looper.getMainLooper())
+        } catch (e: Exception) { }
+    }
+
     override fun onLocationChanged(l: Location) {
-        // Prefer GPS; ignore coarse network fixes once GPS works
-        if (l.provider == LocationManager.NETWORK_PROVIDER && prev?.provider == LocationManager.GPS_PROVIDER &&
-            l.time - (prev?.time ?: 0) < 10000) return
         val p = prev
+        // Prefer GPS; ignore coarse network fixes once GPS works
+        if (l.provider == LocationManager.NETWORK_PROVIDER && p?.provider == LocationManager.GPS_PROVIDER &&
+            l.time - p.time < 10000) return
+        // Skip a fix much worse than a recent good one (e.g. a Wi-Fi guess while GPS is fine)
+        if (p != null && l.hasAccuracy() && p.hasAccuracy() && l.accuracy > 50 && l.accuracy > p.accuracy * 3 &&
+            l.time - p.time < 10000) return
+        if (p != null && l.time <= p.time) return
+
         var speed = if (l.hasSpeed()) l.speed.toDouble() else 0.0
         if (!l.hasSpeed() && p != null) {
             val dt = (l.time - p.time) / 1000.0
             if (dt > 0) speed = l.distanceTo(p) / dt
         }
-        if (l.hasBearing() && speed > 1) heading = l.bearing.toDouble()
-        else if (p != null && l.distanceTo(p) > 8) heading = p.bearingTo(l).toDouble().let { (it + 360) % 360 }
+        // Heading is only trustworthy when moving; keep the last one while stopped
+        if (speed > 1.5) {
+            if (l.hasBearing()) heading = l.bearing.toDouble()
+            else if (p != null && l.distanceTo(p) > 5) heading = ((p.bearingTo(l) + 360) % 360).toDouble()
+        }
+        moving = speed > 1.5 || (moving && speed > 0.8)   // small hysteresis so the arrow doesn't flicker
         prev = l
 
         CamStore.refresh(this, l.latitude, l.longitude, false)
-        if (prefs.getBoolean("roadLimit", true) && l.provider == LocationManager.GPS_PROVIDER) RoadLimit.update(l.latitude, l.longitude, heading)
-        evaluate(l.latitude, l.longitude, speed)
+        if (prefs.getBoolean("roadLimit", true) && (!l.hasAccuracy() || l.accuracy < 50))
+            RoadLimit.update(l.latitude, l.longitude, heading)
+        evaluate(l.latitude, l.longitude, speed, if (l.hasAccuracy()) l.accuracy else 0f)
     }
 
-    private fun evaluate(lat: Double, lon: Double, speed: Double) {
+    private fun evaluate(lat: Double, lon: Double, speed: Double, accuracy: Float) {
         val alertDist = prefs.getInt("dist", 600).toDouble()
         val aheadOnly = prefs.getBoolean("ahead", true)
         var best: Cam? = null
@@ -178,7 +231,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         checkSpeeding(kmh, road, alerting)
         updateBubble(kmh, best, bestD, alerting, road)
 
-        val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading, road)
+        val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading, road, accuracy, moving)
         last = s
         listeners.forEach { it(s) }
     }
