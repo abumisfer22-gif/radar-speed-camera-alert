@@ -30,7 +30,14 @@ jobs:
           KS: ${{ secrets.RADAR_KEYSTORE_BASE64 }}
           RADAR_KEYSTORE_PASSWORD: ${{ secrets.RADAR_KEYSTORE_PASSWORD }}
         run: |
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/radar.jks"
+          # tolerate spaces / line breaks added when the secret was pasted on a phone
+          printf '%s' "$KS" | tr -d ' \r\n\t' > "$RUNNER_TEMP/ks.txt"
+          echo "Keystore secret length: $(wc -c < "$RUNNER_TEMP/ks.txt") characters (expected 3444)"
+          if ! base64 -d "$RUNNER_TEMP/ks.txt" > "$RUNNER_TEMP/radar.jks"; then
+            echo "::error::RADAR_KEYSTORE_BASE64 is not complete. Paste the whole content of RADAR_KEYSTORE_BASE64.txt again."
+            exit 1
+          fi
+          echo "Keystore SHA-256: $(sha256sum "$RUNNER_TEMP/radar.jks" | cut -c1-16)"
           export RADAR_KEYSTORE_FILE="$RUNNER_TEMP/radar.jks"
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk Radar.apk
