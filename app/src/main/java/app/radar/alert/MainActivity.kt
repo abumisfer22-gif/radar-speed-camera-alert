@@ -143,6 +143,16 @@ class MainActivity : Activity() {
         top.addView(topSign, LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginStart = dp(8) })
         root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
 
+        // ----- map style button (standard / satellite / terrain) -----
+        val layersBtn = FrameLayout(this).apply {
+            background = Ui.round(this@MainActivity, Ui.SURFACE, 24); elevation = dp(6).toFloat()
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_layers); imageTintList = ColorStateList.valueOf(Ui.INK) },
+                FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            contentDescription = "نوع الخريطة"
+            setOnClickListener { chooseMapType() }
+        }
+        root.addView(layersBtn, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.LEFT).apply { setMargins(dp(12), dp(124), 0, 0) })
+
         // ----- alert card -----
         alertBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = Ui.round(this@MainActivity, Ui.RED, 24)
@@ -218,6 +228,12 @@ class MainActivity : Activity() {
         chip(R.drawable.ic_settings, Ui.INK, "الإعدادات") { settings() }
         panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+
+        // map credits, just above the bottom panel
+        val credits = org.osmdroid.views.overlay.CopyrightOverlay(this).apply { setTextSize(10); setTextColor(Color.DKGRAY) }
+        map.overlays.add(0, credits)
+        panel.post { credits.setOffset(dp(8), panel.height + dp(4)); map.invalidate() }
+        MapLayers.apply(this, map, prefs.getInt("mapType", MapLayers.STANDARD))
 
         setContentView(root)
         setRunningUi(false)
@@ -356,6 +372,17 @@ class MainActivity : Activity() {
                     dir = if (oneWay) myHeading else null, learnDir = oneWay && myHeading == null)
                 setAddMode(false)
                 toast(if (oneWay && myHeading == null) "تمت الإضافة – مرّ من عندها بالاتجاه المطلوب ليتحدد اتجاهها" else "تمت إضافة الكاميرا")
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    private fun chooseMapType() {
+        val cur = prefs.getInt("mapType", MapLayers.STANDARD)
+        AlertDialog.Builder(this).setTitle("نوع الخريطة")
+            .setSingleChoiceItems(MapLayers.names, cur) { d, i ->
+                prefs.edit().putInt("mapType", i).apply()
+                MapLayers.apply(this, map, i)
+                d.dismiss()
             }
             .setNegativeButton("إلغاء", null).show()
     }
