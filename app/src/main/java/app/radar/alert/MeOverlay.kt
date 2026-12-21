@@ -40,6 +40,9 @@ class MeOverlay(private val map: MapView) : Overlay() {
     }
 
     val hasFix get() = !lat.isNaN()
+    /** The heading of the arrow as drawn right now (animated), and whether it is shown. */
+    val drawnHeading get() = heading
+    val isMoving get() = moving
     val position get() = GeoPoint(lat, lon)
 
     fun update(newLat: Double, newLon: Double, newHeading: Double?, acc: Float, isMoving: Boolean) {

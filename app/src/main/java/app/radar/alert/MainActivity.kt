@@ -108,7 +108,15 @@ class MainActivity : Activity() {
             override fun singleTapConfirmedHelper(p: GeoPoint): Boolean { if (!addMode) return false; askAdd(p); return true }
             override fun longPressHelper(p: GeoPoint): Boolean { askAdd(p); return true }
         }))
-        meLayer = MeOverlay(map).apply { onMove = { p -> if (follow) map.controller.setCenter(p) } }
+        meLayer = MeOverlay(map).apply {
+            onMove = { p ->
+                if (follow) {
+                    // heading-up: turn the map so the arrow always points to the top of the screen
+                    if (prefs.getBoolean("headingUp", true) && meLayer.isMoving) map.setMapOrientation(-meLayer.drawnHeading, false)
+                    map.controller.setCenter(p)
+                }
+            }
+        }
         map.overlays.add(meLayer)
         root.addView(map, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -286,6 +294,14 @@ class MainActivity : Activity() {
         val title = c.name + (c.maxspeed?.let { " • الحد $it" } ?: "") + "\n" + src
         val actions = mutableListOf<Pair<String, () -> Unit>>("فتح في Google Maps" to { openInMaps(c) })
         if (c.user) {
+            actions += when {
+                c.dir != null -> "الاتجاه: واحد ✓ — اجعلها للاتجاهين" to { CamStore.setDir(this, c.id, null, false); toast("صارت تنبّه في الاتجاهين") }
+                c.learnDir -> "الاتجاه: يتحدد أول ما تمر — اجعلها للاتجاهين" to { CamStore.setDir(this, c.id, null, false); toast("صارت تنبّه في الاتجاهين") }
+                else -> "الاتجاه: الاتجاهين — اجعلها اتجاه واحد" to {
+                    CamStore.setDir(this, c.id, null, true)
+                    toast("مرّ من عندها بالاتجاه المطلوب، وبعدها ما تنبّهك في الطريق المعاكس")
+                }
+            }
             actions += "شارك مع الجميع" to { shareCam(c) }
             actions += "حذف" to { CamStore.removeUser(this, c.id); toast("تم الحذف") }
         }
@@ -319,10 +335,27 @@ class MainActivity : Activity() {
 
     private fun askAdd(p: GeoPoint) {
         val input = field("السرعة المحددة (اختياري)")
-        AlertDialog.Builder(this).setTitle("إضافة كاميرا هنا؟").setView(padded(input))
+        // your current heading counts only if you are driving and close to the new camera
+        val s = AlertService.last
+        val myHeading = s?.heading?.takeIf { s.moving && Geo.dist(s.lat, s.lon, p.latitude, p.longitude) < 500 }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(input) }
+        box.addView(txt(13f, Ui.MUTE, 500, "تنبّه في:").apply { setPadding(0, dp(12), 0, 0) })
+        val group = RadioGroup(this)
+        fun opt(id: Int, label: String) = RadioButton(this).apply {
+            this.id = id; text = label; textSize = 15f; setTextColor(Ui.INK)
+            typeface = txt(1f, weight = 500).typeface; setPadding(dp(8), dp(8), 0, dp(8))
+        }.also { group.addView(it) }
+        opt(1, if (myHeading != null) "اتجاه واحد (نفس اتجاه سيري الحين)" else "اتجاه واحد (يتحدد أول ما أمرّ من عندها)")
+        opt(2, "الاتجاهين")
+        group.check(1)
+        box.addView(group)
+        AlertDialog.Builder(this).setTitle("إضافة كاميرا هنا؟").setView(padded(box))
             .setPositiveButton("إضافة") { _, _ ->
-                CamStore.addUser(this, p.latitude, p.longitude, input.text.toString().toIntOrNull())
-                setAddMode(false); toast("تمت إضافة الكاميرا")
+                val oneWay = group.checkedRadioButtonId == 1
+                CamStore.addUser(this, p.latitude, p.longitude, input.text.toString().toIntOrNull(),
+                    dir = if (oneWay) myHeading else null, learnDir = oneWay && myHeading == null)
+                setAddMode(false)
+                toast(if (oneWay && myHeading == null) "تمت الإضافة – مرّ من عندها بالاتجاه المطلوب ليتحدد اتجاهها" else "تمت إضافة الكاميرا")
             }
             .setNegativeButton("إلغاء", null).show()
     }
@@ -343,6 +376,7 @@ class MainActivity : Activity() {
         val osm = check("osm", "تحميل الكاميرات تلقائياً")
         val road = check("roadLimit", "عرض السرعة المحددة للطريق")
         val speedWarn = check("speedWarn", "تنبيه إذا تجاوزت السرعة المحددة")
+        val headingUp = check("headingUp", "الخريطة تدور مع اتجاهي (السهم دائماً للأعلى)")
         box.addView(txt(12.5f, Ui.MUTE, 400,
             "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.")
             .apply { setLineSpacing(0f, 1.3f); setPadding(0, dp(10), 0, 0) })
@@ -352,7 +386,8 @@ class MainActivity : Activity() {
                     .putBoolean("voice", voice.isChecked).putBoolean("beep", beep.isChecked)
                     .putBoolean("ahead", ahead.isChecked).putBoolean("overlay", overlay.isChecked)
                     .putBoolean("osm", osm.isChecked).putBoolean("roadLimit", road.isChecked)
-                    .putBoolean("speedWarn", speedWarn.isChecked).apply()
+                    .putBoolean("speedWarn", speedWarn.isChecked).putBoolean("headingUp", headingUp.isChecked).apply()
+                if (!headingUp.isChecked) map.setMapOrientation(0f)
                 if (overlay.isChecked && !Settings.canDrawOverlays(this)) askOverlay()
             }
             .setNeutralButton("المزيد") { _, _ -> more() }

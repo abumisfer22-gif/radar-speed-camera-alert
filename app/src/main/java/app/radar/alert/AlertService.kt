@@ -209,6 +209,10 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         val h = heading
         for (c in CamStore.all) {
             val d = Geo.dist(lat, lon, c.lat, c.lon)
+            // a one-way camera: learn its direction the first time we drive past it
+            if (c.learnDir && h != null && speed > 4 && d < 40) { CamStore.setDir(this, c.id, h, false); continue }
+            // a one-way camera only counts when we travel the same way (the other carriageway is ignored)
+            if (c.dir != null && h != null && speed > 2 && Geo.angDiff(c.dir, h) > 60) continue
             if (aheadOnly && h != null && speed > 2 && d > 60 &&
                 Geo.angDiff(Geo.bearing(lat, lon, c.lat, c.lon), h) > 50) continue
             if (d < bestD) { bestD = d; best = c }

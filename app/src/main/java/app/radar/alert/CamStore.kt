@@ -19,7 +19,11 @@ data class Cam(
     val maxspeed: Int?,
     val name: String,
     val user: Boolean,
-    val community: Boolean = false
+    val community: Boolean = false,
+    /** Direction of travel (degrees) the camera applies to; null = both directions. */
+    val dir: Double? = null,
+    /** One direction, not known yet: taken from your heading the first time you pass it. */
+    val learnDir: Boolean = false
 )
 
 data class Pt(val lat: Double, val lon: Double)
@@ -86,14 +90,17 @@ object CamStore {
             lat, lon,
             o.optString("maxspeed").filter { it.isDigit() }.toIntOrNull(),
             o.optString("name").ifBlank { o.optString("type").ifBlank { if (isUser) "كاميرا مضافة" else "كاميرا رصد آلي" } },
-            isUser
+            isUser,
+            dir = o.optDouble("dir", Double.NaN).takeIf { !it.isNaN() },
+            learnDir = o.optBoolean("learnDir", false)
         )
     }
 
     private fun toJson(list: List<Cam>): String = JSONArray().apply {
         list.forEach { c ->
             put(JSONObject().put("id", c.id).put("lat", c.lat).put("lon", c.lon)
-                .put("maxspeed", c.maxspeed?.toString() ?: "").put("name", c.name))
+                .put("maxspeed", c.maxspeed?.toString() ?: "").put("name", c.name)
+                .apply { c.dir?.let { put("dir", Math.round(it).toInt()) }; if (c.learnDir) put("learnDir", true) })
         }
     }.toString()
 
@@ -102,8 +109,15 @@ object CamStore {
         io.execute { File(ctx.filesDir, "user.json").writeText(s) }
     }
 
-    fun addUser(ctx: Context, lat: Double, lon: Double, maxspeed: Int?) {
-        user = user + Cam("u" + System.currentTimeMillis(), lat, lon, maxspeed, "كاميرا مضافة", true)
+    fun addUser(ctx: Context, lat: Double, lon: Double, maxspeed: Int?, dir: Double? = null, learnDir: Boolean = false) {
+        user = user + Cam("u" + System.currentTimeMillis(), lat, lon, maxspeed, "كاميرا مضافة", true, dir = dir, learnDir = learnDir)
+        saveUser(ctx); rebuild(); onChange?.invoke()
+    }
+
+    /** Sets which way a camera you added applies: a heading, "learn on next pass", or both ways. */
+    fun setDir(ctx: Context, id: String, dir: Double?, learn: Boolean) {
+        if (user.none { it.id == id }) return
+        user = user.map { if (it.id == id) it.copy(dir = dir, learnDir = learn && dir == null) else it }
         saveUser(ctx); rebuild(); onChange?.invoke()
     }
 
