@@ -12,7 +12,8 @@ object Config {
     fun shareUrl(c: Cam): String =
         Uri.parse("https://github.com/$OWNER/$REPO/issues/new").buildUpon()
             .appendQueryParameter("template", "camera.yml")
-            .appendQueryParameter("title", "كاميرا جديدة: ${"%.5f".format(java.util.Locale.US, c.lat)}, ${"%.5f".format(java.util.Locale.US, c.lon)}")
+            .appendQueryParameter("title", "كاميرا جديدة: ${"%.5f".format(java.util.Locale.US, c.lat)}, ${"%.5f".format(java.util.Locale.US, c.lon)}" +
+                (c.maxspeed?.let { " • الحد $it" } ?: "") + (c.dir?.let { " • اتجاه ${Math.round(it)}°" } ?: ""))
             .appendQueryParameter("lat", "%.6f".format(java.util.Locale.US, c.lat))
             .appendQueryParameter("lon", "%.6f".format(java.util.Locale.US, c.lon))
             .appendQueryParameter("maxspeed", c.maxspeed?.toString() ?: "")

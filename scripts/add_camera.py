@@ -4,6 +4,9 @@ import json, math, os, re
 PATH = "cameras/cameras.json"
 body = os.environ.get("ISSUE_BODY", "")
 issue = os.environ.get("ISSUE_NUMBER", "")
+# The app also writes everything into the title ("كاميرا جديدة: lat, lon • الحد 120 • اتجاه 45°"),
+# which survives when the form is not shown (e.g. opened in the GitHub mobile app).
+title = os.environ.get("ISSUE_TITLE", "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
 
 
 def field(key):
@@ -32,8 +35,16 @@ def dist(a, b):
     return 2 * 6371000 * math.asin(math.sqrt(h))
 
 
+def from_title(pattern):
+    m = re.search(pattern, title)
+    return m.groups() if m else None
+
+
 try:
-    lat, lon = num(field("lat")), num(field("lon"))
+    if field("lat") and field("lon"):
+        lat, lon = num(field("lat")), num(field("lon"))
+    else:
+        lat, lon = map(float, from_title(r"(-?\d{1,2}\.\d+)\s*[,،]\s*(-?\d{1,3}\.\d+)") or ("x", "x"))
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError
 except ValueError:
@@ -41,6 +52,9 @@ except ValueError:
     raise SystemExit(0)
 
 speed = re.sub(r"\D", "", field("maxspeed").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")))
+if not speed:
+    speed = (from_title(r"الحد\s*(\d+)") or ("",))[0]
+direction = (from_title(r"اتجاه\s*(\d+)") or ("",))[0]
 kind = field("type")
 cams = json.load(open(PATH, encoding="utf-8"))
 for c in cams:
@@ -51,6 +65,8 @@ for c in cams:
 cam = {"lat": round(lat, 6), "lon": round(lon, 6)}
 if speed:
     cam["maxspeed"] = speed
+if direction:
+    cam["dir"] = int(direction) % 360
 if kind and kind != "غير متأكد":
     cam["type"] = "كاميرا " + kind
 cam["issue"] = int(issue) if issue.isdigit() else issue
