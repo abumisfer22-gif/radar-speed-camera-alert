@@ -13,10 +13,8 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.*
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -49,7 +47,7 @@ data class DriveState(
  * Runs in the foreground while driving: follows the GPS and warns about cameras ahead
  * by voice, beep, vibration, a notification and a floating bubble on top of Google Maps.
  */
-class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
+class AlertService : Service(), LocationListener {
 
     companion object {
         @Volatile var running = false; private set
@@ -69,9 +67,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
     private lateinit var lm: LocationManager
     private lateinit var nm: NotificationManager
     private lateinit var prefs: android.content.SharedPreferences
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var tone: ToneGenerator? = null
+    private var audio: AlertAudio? = null
     private var bubble: TextView? = null
     private var wm: WindowManager? = null
     private var prev: Location? = null
@@ -96,19 +92,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         nm.createNotificationChannel(NotificationChannel(CH_ALERT, "تنبيهات الكاميرات", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(true); vibrationPattern = longArrayOf(0, 300, 150, 300)
         })
-        tts = TextToSpeech(this, this)
-        tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (e: Exception) { null }
-    }
-
-    override fun onInit(status: Int) {
-        val t = tts ?: return
-        if (status != TextToSpeech.SUCCESS) return
-        val r = t.setLanguage(Locale("ar", "SA"))
-        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("ar"))
-        t.setAudioAttributes(AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        ttsReady = true
+        audio = AlertAudio(this)
     }
 
     @SuppressLint("MissingPermission")
@@ -132,8 +116,7 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         try { lm.removeUpdates(this) } catch (e: Exception) { }
         try { fused?.removeLocationUpdates(fusedCb) } catch (e: Exception) { }
         hideBubble()
-        tts?.shutdown(); tts = null
-        tone?.release(); tone = null
+        audio?.shutdown(); audio = null
         nm.cancel(N_ALERT)
         last = null
         startedByCar = false
@@ -244,9 +227,9 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         val st = stage[c.id] ?: 0
         if (st < 1) {
             stage[c.id] = 1
-            beep(); vibrate(longArrayOf(0, 300, 150, 300))
+            vibrate(longArrayOf(0, 300, 150, 300))
             val m = ((d / 50).toInt() * 50).coerceAtLeast(50)
-            say("تنبيه. كاميرا رصد آلي بعد $m متر" + (c.maxspeed?.let { ". السرعة المحددة $it" } ?: ""))
+            audio?.alert("تنبيه. كاميرا رصد آلي بعد $m متر" + (c.maxspeed?.let { ". السرعة المحددة $it" } ?: ""), beeps = 2)
             nm.notify(N_ALERT, Notification.Builder(this, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("⚠ كاميرا رصد آلي بعد ${Geo.fmt(d)}")
@@ -255,9 +238,9 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
                 .setTimeoutAfter(30000).setAutoCancel(true).build())
         } else if (st < 2 && d < 200) {
             stage[c.id] = 2
-            beep(); vibrate(longArrayOf(0, 500))
+            vibrate(longArrayOf(0, 500))
             val lim = c.maxspeed
-            if (lim != null && kmh > lim) say("خفف السرعة")
+            audio?.alert(if (lim != null && kmh > lim) "خفف السرعة" else null, beeps = 3)
         }
     }
 
@@ -271,16 +254,10 @@ class AlertService : Service(), LocationListener, TextToSpeech.OnInitListener {
         val now = System.currentTimeMillis()
         if (overCount >= 4 && !cameraAlert && now - lastSpeedWarn > 45000) {
             lastSpeedWarn = now
-            beep()
-            say("تجاوزت السرعة المحددة. الحد $limit")
+            audio?.alert("تجاوزت السرعة المحددة. الحد $limit", beeps = 1)
         }
     }
 
-    private fun say(t: String) {
-        if (!prefs.getBoolean("voice", true) || !ttsReady) return
-        tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "radar")
-    }
-    private fun beep() { if (prefs.getBoolean("beep", true)) tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 600) }
     private fun vibrate(p: LongArray) {
         val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as Vibrator)

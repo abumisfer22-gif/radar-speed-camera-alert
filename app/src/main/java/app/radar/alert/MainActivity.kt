@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private var follow = true
     private var addMode = false
     private var openMapsAfterStart = false
+    private val testAudio by lazy { AlertAudio(this) }
 
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun txt(size: Float, color: Int = Ui.INK, weight: Int = 400, t: String = "") = Ui.text(this, size, color, weight, t)
@@ -388,6 +389,8 @@ class MainActivity : Activity() {
     }
 
     private fun settings() {
+        testAudioUsed = true
+        testAudio   // start the voice engine now, so the test button speaks on the first press
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(4), dp(22), 0) }
         box.addView(txt(13f, Ui.MUTE, 500, "مسافة التنبيه (متر)"))
         val dist = field("600", prefs.getInt("dist", 600).toString())
@@ -404,6 +407,16 @@ class MainActivity : Activity() {
         val road = check("roadLimit", "عرض السرعة المحددة للطريق")
         val speedWarn = check("speedWarn", "تنبيه إذا تجاوزت السرعة المحددة")
         val headingUp = check("headingUp", "الخريطة تدور مع اتجاهي (السهم دائماً للأعلى)")
+        val pauseMusic = check("pauseMusic", "إيقاف الموسيقى مؤقتاً أثناء التنبيه (بدونها تنخفض فقط)")
+        val boost = check("boost", "رفع الصوت تلقائياً أثناء التنبيه")
+        box.addView(Button(this).apply {
+            text = "🔊 تجربة صوت التنبيه"; textSize = 15f; isAllCaps = false
+            setOnClickListener {
+                // try the current choices before saving them
+                prefs.edit().putBoolean("pauseMusic", pauseMusic.isChecked).putBoolean("boost", boost.isChecked).apply()
+                testAudio.alert("تنبيه. كاميرا رصد آلي بعد 500 متر. السرعة المحددة 120", beeps = 2)
+            }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         box.addView(txt(12.5f, Ui.MUTE, 400,
             "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.")
             .apply { setLineSpacing(0f, 1.3f); setPadding(0, dp(10), 0, 0) })
@@ -413,7 +426,8 @@ class MainActivity : Activity() {
                     .putBoolean("voice", voice.isChecked).putBoolean("beep", beep.isChecked)
                     .putBoolean("ahead", ahead.isChecked).putBoolean("overlay", overlay.isChecked)
                     .putBoolean("osm", osm.isChecked).putBoolean("roadLimit", road.isChecked)
-                    .putBoolean("speedWarn", speedWarn.isChecked).putBoolean("headingUp", headingUp.isChecked).apply()
+                    .putBoolean("speedWarn", speedWarn.isChecked).putBoolean("headingUp", headingUp.isChecked)
+                    .putBoolean("pauseMusic", pauseMusic.isChecked).putBoolean("boost", boost.isChecked).apply()
                 if (!headingUp.isChecked) map.setMapOrientation(0f)
                 if (overlay.isChecked && !Settings.canDrawOverlays(this)) askOverlay()
             }
@@ -516,7 +530,18 @@ class MainActivity : Activity() {
     }
 
     private fun launch() {
-        if (prefs.getBoolean("overlay", true) && !Settings.canDrawOverlays(this) && !prefs.getBoolean("askedOverlay", false)) {
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName) && !prefs.getBoolean("askedBattery", false)) {
+            // with the screen locked, battery saving can delay or silence the alerts
+            prefs.edit().putBoolean("askedBattery", true).apply()
+            AlertDialog.Builder(this).setTitle("التنبيه والشاشة مقفلة")
+                .setMessage("عشان يشتغل التنبيه وصوته واضح والشاشة مقفلة، اسمح لرادار يشتغل بدون توفير البطارية.")
+                .setPositiveButton("سماح") { _, _ ->
+                    try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                    catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                }
+                .setNegativeButton("لاحقاً", null).show()
+        } else if (prefs.getBoolean("overlay", true) && !Settings.canDrawOverlays(this) && !prefs.getBoolean("askedOverlay", false)) {
             prefs.edit().putBoolean("askedOverlay", true).apply(); askOverlay()
         }
         startForegroundService(Intent(this, AlertService::class.java))
@@ -586,6 +611,12 @@ class MainActivity : Activity() {
     }
 
     private val listener: (DriveState) -> Unit = { runOnUiThread { render(it) } }
+
+    private var testAudioUsed = false
+    override fun onDestroy() {
+        if (testAudioUsed) testAudio.shutdown()
+        super.onDestroy()
+    }
 
     override fun onResume() {
         super.onResume()
