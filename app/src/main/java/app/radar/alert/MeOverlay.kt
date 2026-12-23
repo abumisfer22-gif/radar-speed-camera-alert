@@ -22,6 +22,12 @@ class MeOverlay(private val map: MapView) : Overlay() {
     private var heading = 0f
     private var accuracy = 0f
     private var moving = false
+    private var lost = false
+    private val gray = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8C9AB0.toInt() }
+    private val grayHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x338C9AB0 }
+    private val qMark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+    }
     private var anim: ValueAnimator? = null
     private val pt = Point()
 
@@ -45,7 +51,9 @@ class MeOverlay(private val map: MapView) : Overlay() {
     val isMoving get() = moving
     val position get() = GeoPoint(lat, lon)
 
-    fun update(newLat: Double, newLon: Double, newHeading: Double?, acc: Float, isMoving: Boolean) {
+    fun update(newLat: Double, newLon: Double, newHeading: Double?, acc: Float, isMoving: Boolean, gpsLost: Boolean = false) {
+        lost = gpsLost
+        if (gpsLost) { anim?.cancel(); moving = false; if (!lat.isNaN()) { map.invalidate(); return } }
         accuracy = acc
         moving = isMoving && newHeading != null
         if (lat.isNaN()) {
@@ -86,9 +94,18 @@ class MeOverlay(private val map: MapView) : Overlay() {
 
         // accuracy circle (only when it is bigger than the marker itself)
         val r = pj.metersToPixels(accuracy, lat, mv.zoomLevelDouble)
-        if (r > 22 * d) { c.drawCircle(x, y, r, accFill); c.drawCircle(x, y, r, accLine) }
+        if (!lost && r > 22 * d) { c.drawCircle(x, y, r, accFill); c.drawCircle(x, y, r, accLine) }
 
-        if (moving) {
+        if (lost) {
+            // no GPS: a grey circle with "?" where we last were
+            qMark.textSize = 15 * d
+            c.drawCircle(x, y, 17 * d, grayHalo)
+            c.drawCircle(x, y, 12 * d, white)
+            c.drawCircle(x, y, 9.5f * d, gray)
+            c.save(); c.translate(x, y); c.rotate(-mv.mapOrientation)   // keep "?" upright on a turned map
+            c.drawText("?", 0f, 5.2f * d, qMark)
+            c.restore()
+        } else if (moving) {
             c.save()
             c.translate(x, y); c.rotate(heading)
             c.drawPath(arrowOutline, white)

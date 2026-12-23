@@ -41,7 +41,9 @@ data class DriveState(
     /** GPS accuracy radius in metres */
     val accuracy: Float = 0f,
     /** true while driving (heading is reliable) */
-    val moving: Boolean = false
+    val moving: Boolean = false,
+    /** no GPS fix for a while (tunnel, indoors, GPS off) */
+    val gpsLost: Boolean = false
 )
 
 /**
@@ -82,6 +84,21 @@ class AlertService : Service(), LocationListener {
     private var heading: Double? = null
     private val stage = HashMap<String, Int>()   // cam id -> 1 (first warning) / 2 (close)
     private var lastNotifText = ""
+    private var lastFixAt = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Every few seconds: if the GPS has gone quiet, tell the screen so the marker shows it. */
+    private val gpsWatch = object : Runnable {
+        override fun run() {
+            val lost = android.os.SystemClock.elapsedRealtime() - lastFixAt > 10000
+            last?.let { s ->
+                if (lost && !s.gpsLost) {
+                    val l = s.copy(gpsLost = true, moving = false, speedKmh = 0)
+                    last = l; listeners.forEach { it(l) }
+                }
+            }
+            main.postDelayed(this, 3000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -108,6 +125,7 @@ class AlertService : Service(), LocationListener {
         if (!running) {
             running = true
             startLocation()
+            main.postDelayed(gpsWatch, 3000)
             showBubble()
             CamStore.refreshCommunity(this)
         }
@@ -116,6 +134,7 @@ class AlertService : Service(), LocationListener {
 
     override fun onDestroy() {
         running = false
+        main.removeCallbacks(gpsWatch)
         try { lm.removeUpdates(this) } catch (e: Exception) { }
         try { fused?.removeLocationUpdates(fusedCb) } catch (e: Exception) { }
         hideBubble()
@@ -180,6 +199,7 @@ class AlertService : Service(), LocationListener {
         }
         moving = speed > 1.5 || (moving && speed > 0.8)   // small hysteresis so the arrow doesn't flicker
         prev = l
+        lastFixAt = android.os.SystemClock.elapsedRealtime()
 
         CamStore.refresh(this, l.latitude, l.longitude, false)
         if (prefs.getBoolean("roadLimit", true) && (!l.hasAccuracy() || l.accuracy < 50))

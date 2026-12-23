@@ -649,7 +649,7 @@ class MainActivity : Activity() {
 
         // keep the position layer on top of the camera pins
         if (map.overlays.lastOrNull() !== meLayer) { map.overlays.remove(meLayer); map.overlays.add(meLayer) }
-        meLayer.update(s.lat, s.lon, s.heading, s.accuracy, s.moving)
+        meLayer.update(s.lat, s.lon, s.heading, s.accuracy, s.moving, s.gpsLost)
         if (follow && !zoomedIn) { zoomedIn = true; map.controller.setZoom(16.5); map.controller.setCenter(GeoPoint(s.lat, s.lon)) }
     }
 
