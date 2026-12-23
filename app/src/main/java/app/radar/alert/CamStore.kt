@@ -71,9 +71,27 @@ object CamStore {
         if (loaded) return
         loaded = true
         osm = read(File(ctx.filesDir, "osm.json"), false)
-        user = read(File(ctx.filesDir, "user.json"), true)
+        val saved = read(File(ctx.filesDir, "user.json"), true)
+        user = dedupe(saved)
+        if (user.size != saved.size) saveUser(ctx)
         community = read(File(ctx.filesDir, "community.json"), false).mapIndexed { i, c -> c.copy(id = "c$i", community = true) }
         rebuild()
+    }
+
+    /**
+     * Merges cameras you saved twice (within 20 m), keeping the details of both:
+     * a known direction wins over "learn on next pass", and a speed limit is kept.
+     */
+    private fun dedupe(list: List<Cam>): List<Cam> {
+        val out = ArrayList<Cam>()
+        for (c in list) {
+            val i = out.indexOfFirst { Geo.dist(it.lat, it.lon, c.lat, c.lon) < 20 }
+            if (i < 0) { out += c; continue }
+            val a = out[i]
+            val dir = a.dir ?: c.dir
+            out[i] = a.copy(maxspeed = a.maxspeed ?: c.maxspeed, dir = dir, learnDir = dir == null && (a.learnDir || c.learnDir))
+        }
+        return out
     }
 
     private fun read(f: File, isUser: Boolean): List<Cam> = try {
@@ -130,9 +148,10 @@ object CamStore {
 
     fun importUser(ctx: Context, text: String): Int {
         val added = parse(JSONArray(text), true).mapIndexed { i, c -> c.copy(id = "u" + System.currentTimeMillis() + "_" + i) }
-        user = user + added
+        val before = user.size
+        user = dedupe(user + added)
         saveUser(ctx); rebuild(); onChange?.invoke()
-        return added.size
+        return user.size - before
     }
 
     @Volatile private var fetchingCommunity = false
