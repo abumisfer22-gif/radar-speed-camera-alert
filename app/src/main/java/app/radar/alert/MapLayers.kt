@@ -14,7 +14,16 @@ object MapLayers {
     const val STANDARD = 0
     const val SATELLITE = 1
     const val TERRAIN = 2
-    val names = arrayOf("عادية (شوارع)", "قمر صناعي", "تضاريس")
+    const val NIGHT = 3
+    val names = arrayOf("عادية (شوارع)", "قمر صناعي", "تضاريس", "ليلية (داكنة)")
+
+    /** Turns the light street map dark blue, to match the app and be easy on the eyes at night. */
+    private val nightFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(
+        -0.21f, -0.42f, -0.08f, 0f, 205f,
+        -0.20f, -0.40f, -0.08f, 0f, 212f,
+        -0.17f, -0.34f, -0.07f, 0f, 222f,
+        0f, 0f, 0f, 1f, 0f
+    )))
 
     /** Esri ArcGIS Online tiles use z/y/x order. */
     private class Esri(name: String, service: String, ext: String, maxZoom: Int) : OnlineTileSourceBase(
@@ -35,6 +44,7 @@ object MapLayers {
     fun apply(ctx: Context, map: MapView, type: Int) {
         labelOverlays.forEach { map.overlays.remove(it); it.onDetach(map) }
         labelOverlays.clear()
+        map.overlayManager.tilesOverlay.setColorFilter(if (type == NIGHT) nightFilter else null)
         when (type) {
             SATELLITE -> {
                 map.setTileSource(imagery)
@@ -49,7 +59,7 @@ object MapLayers {
                 }
             }
             TERRAIN -> map.setTileSource(TileSourceFactory.OpenTopo)
-            else -> map.setTileSource(TileSourceFactory.MAPNIK)
+            else -> map.setTileSource(TileSourceFactory.MAPNIK)   // STANDARD and NIGHT
         }
         map.invalidate()
     }

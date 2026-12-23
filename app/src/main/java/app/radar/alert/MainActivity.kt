@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private var addMode = false
     private var openMapsAfterStart = false
     private val testAudio by lazy { AlertAudio(this) }
+    private lateinit var topCard: View
 
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun txt(size: Float, color: Int = Ui.INK, weight: Int = 400, t: String = "") = Ui.text(this, size, color, weight, t)
@@ -128,7 +129,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(14), dp(12))
         }
         val speedCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        speedTv = txt(40f, Ui.INK, 800, "0").apply { gravity = Gravity.CENTER }
+        speedTv = txt(38f, Ui.INK, 800, "0").apply { gravity = Gravity.CENTER; includeFontPadding = false }
         speedCol.addView(speedTv)
         speedCol.addView(txt(12f, Ui.MUTE, 500, "كم/س").apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
         top.addView(speedCol, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
@@ -143,6 +144,7 @@ class MainActivity : Activity() {
         topSign.visibility = View.GONE
         top.addView(topSign, LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginStart = dp(8) })
         root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
+        topCard = top
 
         // ----- map style button (standard / satellite / terrain) -----
         val layersBtn = FrameLayout(this).apply {
@@ -152,7 +154,7 @@ class MainActivity : Activity() {
             contentDescription = "نوع الخريطة"
             setOnClickListener { chooseMapType() }
         }
-        root.addView(layersBtn, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.LEFT).apply { setMargins(dp(12), dp(124), 0, 0) })
+        root.addView(layersBtn, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP or Gravity.LEFT).apply { setMargins(dp(12), dp(124), 0, 0) })
 
         // ----- alert card -----
         alertBox = LinearLayout(this).apply {
@@ -187,19 +189,18 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply {
                 setColor(Ui.BG); val r = dp(28).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            setPadding(dp(16), dp(10), dp(16), dp(18))
+            setPadding(dp(16), dp(16), dp(16), dp(10))
         }
-        panel.addView(View(this).apply { background = Ui.round(this@MainActivity, 0x33FFFFFF, 2) },
-            LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) })
         startBtn = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
             setOnClickListener { toggle(false) }
         }
         startIcon = ImageView(this)
-        startTv = txt(19f, Ui.DARK_INK, 800)
-        startBtn.addView(startIcon, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        startTv = txt(18f, Ui.DARK_INK, 800)
+        startBtn.addView(startIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
         startBtn.addView(startTv)
-        panel.addView(startBtn, LinearLayout.LayoutParams(MATCH_PARENT, dp(58)))
+        startBtn.elevation = dp(3).toFloat()
+        panel.addView(startBtn, LinearLayout.LayoutParams(MATCH_PARENT, dp(54)))
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun chip(icon: Int, tint: Int, label: String, onClick: () -> Unit): View {
@@ -214,8 +215,8 @@ class MainActivity : Activity() {
                 addView(ImageView(this@MainActivity).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(tint) },
                     FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
             }
-            col.addView(circle, LinearLayout.LayoutParams(dp(50), dp(50)))
-            col.addView(txt(12.5f, Ui.INK, 500, label).apply { gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0) })
+            col.addView(circle, LinearLayout.LayoutParams(dp(46), dp(46)))
+            col.addView(txt(12f, Ui.MUTE, 500, label).apply { gravity = Gravity.CENTER; maxLines = 1; setPadding(0, dp(6), 0, 0) })
             row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             return col
         }
@@ -227,13 +228,31 @@ class MainActivity : Activity() {
         }
         addChip = chip(R.drawable.ic_add_pin, Ui.ORANGE, "إضافة كاميرا") { setAddMode(!addMode) }
         chip(R.drawable.ic_settings, Ui.INK, "الإعدادات") { settings() }
-        panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
 
         // map credits, just above the bottom panel
-        val credits = org.osmdroid.views.overlay.CopyrightOverlay(this).apply { setTextSize(10); setTextColor(Color.DKGRAY) }
+        val credits = org.osmdroid.views.overlay.CopyrightOverlay(this).apply { setTextSize(10); setTextColor(0xFF5A6478.toInt()) }
         map.overlays.add(0, credits)
-        panel.post { credits.setOffset(dp(8), panel.height + dp(4)); map.invalidate() }
+
+        // Android 15 draws the app under the status and navigation bars: keep the cards clear of them,
+        // and place the alert card and layers button just under the top card.
+        root.setOnApplyWindowInsetsListener { _, ins ->
+            val topInset: Int; val bottomInset: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                topInset = b.top; bottomInset = b.bottom
+            } else @Suppress("DEPRECATION") { topInset = ins.systemWindowInsetTop; bottomInset = ins.systemWindowInsetBottom }
+            (top.layoutParams as FrameLayout.LayoutParams).topMargin = topInset + dp(10)
+            top.requestLayout()
+            panel.setPadding(dp(16), dp(16), dp(16), bottomInset + dp(10))
+            ins
+        }
+        top.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
+            (layersBtn.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != bottom + dp(10)) { it.topMargin = bottom + dp(10); layersBtn.requestLayout() } }
+            (alertBox.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != bottom + dp(10)) { it.topMargin = bottom + dp(10); alertBox.requestLayout() } }
+        }
+        panel.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> credits.setOffset(dp(8), v.height + dp(4)); map.invalidate() }
         MapLayers.apply(this, map, prefs.getInt("mapType", MapLayers.STANDARD))
 
         setContentView(root)
@@ -644,6 +663,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AlertService.appVisible = true   // the floating bubble hides while the app itself is open
         map.onResume()
         AlertService.listeners.add(listener)
         AlertService.last?.let { render(it) } ?: setRunningUi(AlertService.running)
@@ -651,6 +671,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        AlertService.appVisible = false
         AlertService.listeners.remove(listener)
         map.onPause()
         super.onPause()

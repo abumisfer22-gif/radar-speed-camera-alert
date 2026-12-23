@@ -17,6 +17,7 @@ import android.os.*
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
@@ -53,6 +54,8 @@ class AlertService : Service(), LocationListener {
         @Volatile var running = false; private set
         /** Screens that want live updates (phone screen, Android Auto). */
         val listeners = java.util.concurrent.CopyOnWriteArraySet<(DriveState) -> Unit>()
+        /** True while the main screen is open: the floating bubble is not needed then. */
+        @Volatile var appVisible = false
         var last: DriveState? = null; private set
         const val STOP = "stop"
         /** Set when the car's Bluetooth started the service, so disconnecting it may stop it. */
@@ -315,6 +318,7 @@ class AlertService : Service(), LocationListener {
 
     private fun updateBubble(kmh: Int, c: Cam?, d: Double, alerting: Boolean, road: Int?) {
         val b = bubble ?: return
+        b.visibility = if (appVisible) View.GONE else View.VISIBLE
         b.text = if (alerting && c != null) "كاميرا ${Geo.fmt(d)}" + ((c.maxspeed ?: road)?.let { "\nالحد $it • سرعتك $kmh" } ?: "\nسرعتك $kmh")
                  else "$kmh كم/س" + (road?.let { " • الحد $it" } ?: "") + (c?.let { "\nكاميرا ${Geo.fmt(d)}" } ?: "")
         b.textSize = if (alerting) 19f else 15f
