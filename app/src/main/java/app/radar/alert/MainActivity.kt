@@ -388,6 +388,29 @@ class MainActivity : Activity() {
             .setNegativeButton("إلغاء", null).show()
     }
 
+    private fun about() {
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }
+        val msg = """رادار – تنبيه كاميرات الرصد الآلي
+الإصدار $ver
+
+© 2026 abumisfer22
+جميع حقوق التطبيق محفوظة لمالكه.
+منشور كمصدر مفتوح بترخيص MIT.
+
+حقوق أطراف أخرى:
+• بيانات الخريطة والكاميرات © مساهمو OpenStreetMap (ODbL)
+• صور القمر الصناعي © Esri, Maxar, Earthstar Geographics
+• خريطة التضاريس © OpenTopoMap (CC-BY-SA)
+• خط Tajawal – SIL Open Font License 1.1
+
+التطبيق مساعد فقط. التزم دائماً بالسرعة المحددة وأنظمة المرور."""
+        AlertDialog.Builder(this).setTitle("حول التطبيق").setMessage(msg)
+            .setPositiveButton("حسناً", null)
+            .setNeutralButton("صفحة التطبيق") { _, _ ->
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${Config.OWNER}/${Config.REPO}")))
+            }.show()
+    }
+
     private fun settings() {
         testAudioUsed = true
         testAudio   // start the voice engine now, so the test button speaks on the first press
@@ -418,7 +441,7 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         box.addView(txt(12.5f, Ui.MUTE, 400,
-            "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.")
+            "البيانات من OpenStreetMap وقد لا تكون كاملة؛ أضف الكاميرات الناقصة بالضغط المطوّل على الخريطة. التزم دائماً بالسرعة المحددة.\n\n© 2026 abumisfer22 – رادار")
             .apply { setLineSpacing(0f, 1.3f); setPadding(0, dp(10), 0, 0) })
         AlertDialog.Builder(this).setTitle("الإعدادات").setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("حفظ") { _, _ ->
@@ -438,13 +461,14 @@ class MainActivity : Activity() {
     private fun more() {
         val car = prefs.getString("carName", null)
         val items = arrayOf("تحديث الكاميرات الآن", "نسخ كاميراتي (تصدير)", "استيراد كاميرات",
-            if (car == null) "التشغيل التلقائي مع السيارة" else "التشغيل مع السيارة: $car")
+            if (car == null) "التشغيل التلقائي مع السيارة" else "التشغيل مع السيارة: $car", "حول التطبيق وحقوق الملكية")
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
                 0 -> {
                     refreshAll()
                 }
                 3 -> carSetup()
+                4 -> about()
                 1 -> {
                     (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("cams", CamStore.exportUser()))
                     toast("تم النسخ – أرسلها لمن تريد")

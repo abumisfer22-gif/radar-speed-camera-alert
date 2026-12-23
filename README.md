@@ -80,8 +80,14 @@
 - بيانات الكاميرات من [OpenStreetMap](https://www.openstreetmap.org/copyright) وقد لا تكون كاملة أو محدّثة. أضف الناقص بنفسك.
 - التطبيق مساعد فقط. **التزم دائماً بالسرعة المحددة وأنظمة المرور.**
 
-## الترخيص
+## حقوق الملكية والترخيص
 
-MIT. خط Tajawal مرخّص بـ SIL OFL 1.1، وبيانات الخريطة © مساهمو OpenStreetMap (ODbL).
+© 2026 abumisfer22. جميع حقوق التطبيق محفوظة لمالكه، ومنشور كمصدر مفتوح بترخيص [MIT](LICENSE): تقدر تستخدم الكود وتعدّله وتنشره، بشرط تبقي إشعار حقوق الملكية والترخيص في كل نسخة.
+
+**حقوق أطراف أخرى:**
+- بيانات الخريطة والكاميرات © [مساهمو OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
+- صور القمر الصناعي © Esri, Maxar, Earthstar Geographics.
+- خريطة التضاريس © [OpenTopoMap](https://opentopomap.org) (CC-BY-SA).
+- خط Tajawal مرخّص بـ SIL Open Font License 1.1.
 
 </div>
