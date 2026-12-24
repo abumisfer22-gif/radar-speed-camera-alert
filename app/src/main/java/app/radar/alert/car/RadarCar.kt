@@ -81,7 +81,7 @@ class RadarScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver {
 
     private fun showAlert(s: DriveState) {
         val c = s.near ?: return
-        val title = "كاميرا رصد آلي بعد ${Geo.fmt(s.nearDist)}"
+        val title = "${s.near?.label ?: "كاميرا رصد آلي"} بعد ${Geo.fmt(s.nearDist)}"
         val sub = (c.maxspeed ?: s.roadLimit)?.let { "السرعة المحددة $it كم/س" } ?: "سرعتك ${s.speedKmh} كم/س"
         try {
             if (carContext.carAppApiLevel >= CarAppApiLevels.LEVEL_5) {

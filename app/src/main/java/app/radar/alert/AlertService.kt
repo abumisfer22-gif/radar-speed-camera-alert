@@ -252,10 +252,10 @@ class AlertService : Service(), LocationListener {
             stage[c.id] = 1
             vibrate(longArrayOf(0, 300, 150, 300))
             val m = ((d / 50).toInt() * 50).coerceAtLeast(50)
-            audio?.alert("تنبيه. كاميرا رصد آلي بعد $m متر" + (c.maxspeed?.let { ". السرعة المحددة $it" } ?: ""), beeps = 2)
+            audio?.alert("تنبيه. ${c.label} بعد $m متر" + (c.maxspeed?.let { ". السرعة المحددة $it" } ?: ""), beeps = 2)
             nm.notify(N_ALERT, Notification.Builder(this, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle("⚠ كاميرا رصد آلي بعد ${Geo.fmt(d)}")
+                .setContentTitle("⚠ ${c.label} بعد ${Geo.fmt(d)}")
                 .setContentText(c.maxspeed?.let { "السرعة المحددة $it كم/س" } ?: c.name)
                 .setCategory(Notification.CATEGORY_NAVIGATION)
                 .setTimeoutAfter(30000).setAutoCancel(true).build())

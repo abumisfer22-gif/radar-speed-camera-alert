@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     private var openMapsAfterStart = false
     private val testAudio by lazy { AlertAudio(this) }
     private lateinit var topCard: View
+    private lateinit var alertTitle: TextView
 
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun txt(size: Float, color: Int = Ui.INK, weight: Int = 400, t: String = "") = Ui.text(this, size, color, weight, t)
@@ -169,7 +170,8 @@ class MainActivity : Activity() {
         }
         aRow.addView(camBadge, LinearLayout.LayoutParams(dp(56), dp(56)))
         val aText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(10), 0) }
-        aText.addView(txt(16f, Color.WHITE, 700, "كاميرا رصد آلي"))
+        alertTitle = txt(16f, Color.WHITE, 700, "كاميرا رصد آلي")
+        aText.addView(alertTitle)
         alertDist = txt(44f, Color.WHITE, 800).apply { setPadding(0, dp(4), 0, dp(2)) }
         alertSub = txt(14f, 0xE6FFFFFF.toInt(), 500)
         aText.addView(alertDist); aText.addView(alertSub)
@@ -313,9 +315,11 @@ class MainActivity : Activity() {
         map.overlays.removeAll(camMarkers.toSet()); camMarkers.clear()
         val camIc = getDrawable(R.drawable.pin_cam)
         val userIc = getDrawable(R.drawable.pin_user)
+        val typeIc = mapOf(CamType.FIXED to camIc, CamType.SIGNAL to getDrawable(R.drawable.pin_signal),
+            CamType.MOBILE to getDrawable(R.drawable.pin_mobile), CamType.AVG to getDrawable(R.drawable.pin_avg))
         for (c in CamStore.all) {
             val m = Marker(map).apply {
-                position = GeoPoint(c.lat, c.lon); icon = if (c.user) userIc else camIc
+                position = GeoPoint(c.lat, c.lon); icon = typeIc[c.type] ?: if (c.user) userIc else camIc
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 setOnMarkerClickListener { _, _ -> camDialog(c); true }
             }
@@ -327,7 +331,7 @@ class MainActivity : Activity() {
 
     private fun camDialog(c: Cam) {
         val src = when { c.user -> "أضفتها أنت"; c.community -> "من قاعدة رادار المشتركة"; else -> "من OpenStreetMap" }
-        val title = c.name + (c.maxspeed?.let { " • الحد $it" } ?: "") + "\n" + src
+        val title = c.label + (c.maxspeed?.let { " • الحد $it" } ?: "") + "\n" + src
         val actions = mutableListOf<Pair<String, () -> Unit>>("فتح في Google Maps" to { openInMaps(c) })
         if (c.user) {
             actions += when {
@@ -338,12 +342,21 @@ class MainActivity : Activity() {
                     toast("مرّ من عندها بالاتجاه المطلوب، وبعدها ما تنبّهك في الطريق المعاكس")
                 }
             }
+            actions += "النوع: ${CamType.choice(c.type)} — تغيير" to { pickType(c.type) { t -> CamStore.setType(this, c.id, t); toast("صارت: ${CamType.label(t)}") } }
             actions += "شارك مع الجميع" to { shareCam(c) }
             actions += "حذف" to { CamStore.removeUser(this, c.id); toast("تم الحذف") }
         }
         AlertDialog.Builder(this).setTitle(title)
             .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
             .setNegativeButton("إغلاق", null).show()
+    }
+
+    /** Asks for a camera type; null = not known. */
+    private fun pickType(cur: String?, done: (String?) -> Unit) {
+        val opts = CamType.all + listOf<String?>(null)
+        AlertDialog.Builder(this).setTitle("نوع الكاميرا")
+            .setSingleChoiceItems(opts.map { CamType.choice(it) }.toTypedArray(), opts.indexOf(cur)) { d, i -> d.dismiss(); done(opts[i]) }
+            .setNegativeButton("إلغاء", null).show()
     }
 
     private fun openInMaps(c: Cam) {
@@ -375,21 +388,28 @@ class MainActivity : Activity() {
         val s = AlertService.last
         val myHeading = s?.heading?.takeIf { s.moving && Geo.dist(s.lat, s.lon, p.latitude, p.longitude) < 500 }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(input) }
+        fun opt(g: RadioGroup, id: Int, label: String) = RadioButton(this).apply {
+            this.id = id; text = label; textSize = 15f; setTextColor(Ui.INK)
+            typeface = txt(1f, weight = 500).typeface; setPadding(dp(8), dp(6), 0, dp(6))
+        }.also { g.addView(it) }
+        box.addView(txt(13f, Ui.MUTE, 500, "نوع الكاميرا:").apply { setPadding(0, dp(12), 0, 0) })
+        val types = RadioGroup(this)
+        CamType.all.forEachIndexed { i, t -> opt(types, 10 + i, CamType.choice(t)) }
+        types.check(10)
+        box.addView(types)
         box.addView(txt(13f, Ui.MUTE, 500, "تنبّه في:").apply { setPadding(0, dp(12), 0, 0) })
         val group = RadioGroup(this)
-        fun opt(id: Int, label: String) = RadioButton(this).apply {
-            this.id = id; text = label; textSize = 15f; setTextColor(Ui.INK)
-            typeface = txt(1f, weight = 500).typeface; setPadding(dp(8), dp(8), 0, dp(8))
-        }.also { group.addView(it) }
+        fun opt(id: Int, label: String) = opt(group, id, label)
         opt(1, if (myHeading != null) "اتجاه واحد (نفس اتجاه سيري الحين)" else "اتجاه واحد (يتحدد أول ما أمرّ من عندها)")
         opt(2, "الاتجاهين")
         group.check(1)
         box.addView(group)
-        AlertDialog.Builder(this).setTitle("إضافة كاميرا هنا؟").setView(padded(box))
+        AlertDialog.Builder(this).setTitle("إضافة كاميرا هنا؟").setView(ScrollView(this).apply { addView(padded(box)) })
             .setPositiveButton("إضافة") { _, _ ->
                 val oneWay = group.checkedRadioButtonId == 1
                 CamStore.addUser(this, p.latitude, p.longitude, input.text.toString().toIntOrNull(),
-                    dir = if (oneWay) myHeading else null, learnDir = oneWay && myHeading == null)
+                    dir = if (oneWay) myHeading else null, learnDir = oneWay && myHeading == null,
+                    type = CamType.all.getOrNull(types.checkedRadioButtonId - 10))
                 setAddMode(false)
                 toast(if (oneWay && myHeading == null) "تمت الإضافة – مرّ من عندها بالاتجاه المطلوب ليتحدد اتجاهها" else "تمت إضافة الكاميرا")
             }
@@ -636,6 +656,7 @@ class MainActivity : Activity() {
         if (s.alerting && c != null) {
             alertBox.visibility = View.VISIBLE
             alertDist.text = Geo.fmt(s.nearDist)
+            alertTitle.text = c.label
             alertSub.text = "سرعتك ${s.speedKmh} كم/س"
             val aLim = c.maxspeed ?: s.roadLimit
             alertSign.visibility = if (aLim != null) View.VISIBLE else View.GONE

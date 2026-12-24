@@ -56,6 +56,11 @@ if not speed:
     speed = (from_title(r"الحد\s*(\d+)") or ("",))[0]
 direction = (from_title(r"اتجاه\s*(\d+)") or ("",))[0]
 kind = field("type")
+if not kind:
+    for k in ("إشارة", "متحركة", "متوسط", "ثابتة"):
+        if "كاميرا " + k in title:
+            kind = {"إشارة": "إشارة مرور", "متوسط": "متوسط سرعة"}.get(k, k)
+            break
 cams = json.load(open(PATH, encoding="utf-8"))
 for c in cams:
     if dist((lat, lon), (c["lat"], c["lon"])) < 30:

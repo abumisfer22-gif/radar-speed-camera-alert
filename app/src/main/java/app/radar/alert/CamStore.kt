@@ -23,8 +23,34 @@ data class Cam(
     /** Direction of travel (degrees) the camera applies to; null = both directions. */
     val dir: Double? = null,
     /** One direction, not known yet: taken from your heading the first time you pass it. */
-    val learnDir: Boolean = false
-)
+    val learnDir: Boolean = false,
+    /** fixed / signal / mobile / avg, or null when not known */
+    val type: String? = null
+) {
+    /** Spoken and shown name, e.g. "كاميرا إشارة". */
+    val label get() = CamType.label(type)
+}
+
+object CamType {
+    const val FIXED = "fixed"; const val SIGNAL = "signal"; const val MOBILE = "mobile"; const val AVG = "avg"
+    val all = listOf(FIXED, SIGNAL, MOBILE, AVG)
+    fun label(t: String?) = when (t) {
+        FIXED -> "كاميرا ثابتة"; SIGNAL -> "كاميرا إشارة"; MOBILE -> "كاميرا متحركة"; AVG -> "كاميرا متوسط سرعة"
+        else -> "كاميرا رصد آلي"
+    }
+    fun choice(t: String?) = when (t) {
+        FIXED -> "📷 ثابتة (سرعة)"; SIGNAL -> "🚦 إشارة (قطع إشارة)"; MOBILE -> "🚐 متحركة"; AVG -> "📏 متوسط سرعة"
+        else -> "❔ غير محدد"
+    }
+    /** Reads a type from text such as the issue form's "كاميرا إشارة مرور". */
+    fun guess(text: String): String? = when {
+        text.contains("إشارة") -> SIGNAL
+        text.contains("متحرك") -> MOBILE
+        text.contains("متوسط") -> AVG
+        text.contains("ثابت") -> FIXED
+        else -> null
+    }
+}
 
 data class Pt(val lat: Double, val lon: Double)
 
@@ -89,7 +115,7 @@ object CamStore {
             if (i < 0) { out += c; continue }
             val a = out[i]
             val dir = a.dir ?: c.dir
-            out[i] = a.copy(maxspeed = a.maxspeed ?: c.maxspeed, dir = dir, learnDir = dir == null && (a.learnDir || c.learnDir))
+            out[i] = a.copy(maxspeed = a.maxspeed ?: c.maxspeed, dir = dir, type = a.type ?: c.type, learnDir = dir == null && (a.learnDir || c.learnDir))
         }
         return out
     }
@@ -110,7 +136,8 @@ object CamStore {
             o.optString("name").ifBlank { o.optString("type").ifBlank { if (isUser) "كاميرا مضافة" else "كاميرا رصد آلي" } },
             isUser,
             dir = o.optDouble("dir", Double.NaN).takeIf { !it.isNaN() },
-            learnDir = o.optBoolean("learnDir", false)
+            learnDir = o.optBoolean("learnDir", false),
+            type = o.optString("kind").takeIf { it in CamType.all } ?: CamType.guess(o.optString("type") + " " + o.optString("name"))
         )
     }
 
@@ -118,7 +145,7 @@ object CamStore {
         list.forEach { c ->
             put(JSONObject().put("id", c.id).put("lat", c.lat).put("lon", c.lon)
                 .put("maxspeed", c.maxspeed?.toString() ?: "").put("name", c.name)
-                .apply { c.dir?.let { put("dir", Math.round(it).toInt()) }; if (c.learnDir) put("learnDir", true) })
+                .apply { c.dir?.let { put("dir", Math.round(it).toInt()) }; if (c.learnDir) put("learnDir", true); c.type?.let { put("kind", it) } })
         }
     }.toString()
 
@@ -127,8 +154,14 @@ object CamStore {
         io.execute { File(ctx.filesDir, "user.json").writeText(s) }
     }
 
-    fun addUser(ctx: Context, lat: Double, lon: Double, maxspeed: Int?, dir: Double? = null, learnDir: Boolean = false) {
-        user = user + Cam("u" + System.currentTimeMillis(), lat, lon, maxspeed, "كاميرا مضافة", true, dir = dir, learnDir = learnDir)
+    fun addUser(ctx: Context, lat: Double, lon: Double, maxspeed: Int?, dir: Double? = null, learnDir: Boolean = false, type: String? = null) {
+        user = user + Cam("u" + System.currentTimeMillis(), lat, lon, maxspeed, "كاميرا مضافة", true, dir = dir, learnDir = learnDir, type = type)
+        saveUser(ctx); rebuild(); onChange?.invoke()
+    }
+
+    fun setType(ctx: Context, id: String, type: String?) {
+        if (user.none { it.id == id }) return
+        user = user.map { if (it.id == id) it.copy(type = type) else it }
         saveUser(ctx); rebuild(); onChange?.invoke()
     }
 
