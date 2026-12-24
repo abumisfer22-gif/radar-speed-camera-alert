@@ -27,6 +27,7 @@
             </intent-filter>
         </activity>
         <service android:name=".AlertService" android:exported="false" android:foregroundServiceType="location"/>
+        <receiver android:name=".MobileCamReceiver" android:exported="false"/>
         <receiver android:name=".CarBtReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED"/>

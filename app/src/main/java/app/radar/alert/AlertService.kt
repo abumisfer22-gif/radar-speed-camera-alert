@@ -223,6 +223,7 @@ class AlertService : Service(), LocationListener {
                 Geo.angDiff(Geo.bearing(lat, lon, c.lat, c.lon), h) > 50) continue
             if (d < bestD) { bestD = d; best = c }
         }
+        checkMobilePassed(lat, lon)
         // forget cameras we've passed
         stage.keys.toList().forEach { id ->
             val c = CamStore.all.find { it.id == id }
@@ -244,6 +245,40 @@ class AlertService : Service(), LocationListener {
         val s = DriveState(lat, lon, kmh, best, bestD, alerting, heading, road, accuracy, moving)
         last = s
         listeners.forEach { it(s) }
+    }
+
+    /** Mobile cameras you added that you drove right past on this trip. */
+    private val passedMobile = HashSet<String>()
+
+    /**
+     * After you drive past a mobile camera you added, asks whether it is still there:
+     * "غير موجودة" deletes it, "موجودة" keeps it. Asked once per pass, answered from the notification.
+     */
+    private fun checkMobilePassed(lat: Double, lon: Double) {
+        for (c in CamStore.user) {
+            if (c.type != CamType.MOBILE) continue
+            val d = Geo.dist(lat, lon, c.lat, c.lon)
+            if (d < 50) passedMobile += c.id
+            else if (d > 200 && passedMobile.remove(c.id)) askMobile(c)
+        }
+    }
+
+    private fun askMobile(c: Cam) {
+        val nid = 1000 + (c.id.hashCode() and 0xFFFF)
+        fun act(gone: Boolean, req: Int) = PendingIntent.getBroadcast(this, nid * 2 + req,
+            Intent(this, MobileCamReceiver::class.java).setAction(MobileCamReceiver.ACTION)
+                .putExtra(MobileCamReceiver.EXTRA_ID, c.id).putExtra(MobileCamReceiver.EXTRA_GONE, gone)
+                .putExtra(MobileCamReceiver.EXTRA_NOTIF, nid),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(nid, Notification.Builder(this, CH_ALERT)
+            .setSmallIcon(R.drawable.ic_notif)
+            .setContentTitle("مرّيت على الكاميرا المتحركة")
+            .setContentText("هل كانت موجودة في مكانها؟")
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .addAction(Notification.Action.Builder(null, "✓ موجودة", act(false, 0)).build())
+            .addAction(Notification.Action.Builder(null, "✗ غير موجودة – احذفها", act(true, 1)).build())
+            .setAutoCancel(true).build())
+        audio?.alert("مرّيت على الكاميرا المتحركة. هل كانت موجودة؟ جاوب من الإشعار لما توقف.", beeps = 0)
     }
 
     private fun warn(c: Cam, d: Double, kmh: Int) {
