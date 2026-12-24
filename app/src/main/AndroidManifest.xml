@@ -26,6 +26,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".HudActivity" android:exported="false" android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"/>
         <service android:name=".AlertService" android:exported="false" android:foregroundServiceType="location"/>
         <receiver android:name=".MobileCamReceiver" android:exported="false"/>
         <receiver android:name=".CarBtReceiver" android:exported="true">

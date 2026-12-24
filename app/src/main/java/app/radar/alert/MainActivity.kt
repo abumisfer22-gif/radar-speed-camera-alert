@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     private val testAudio by lazy { AlertAudio(this) }
     private lateinit var topCard: View
     private lateinit var alertTitle: TextView
+    private lateinit var quickBtn: View
 
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun txt(size: Float, color: Int = Ui.INK, weight: Int = 400, t: String = "") = Ui.text(this, size, color, weight, t)
@@ -157,6 +158,16 @@ class MainActivity : Activity() {
         }
         root.addView(layersBtn, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP or Gravity.LEFT).apply { setMargins(dp(12), dp(124), 0, 0) })
 
+        // ----- windshield (HUD) mode button, under the layers button -----
+        val hudBtn = FrameLayout(this).apply {
+            background = Ui.round(this@MainActivity, Ui.SURFACE, 24); elevation = dp(6).toFloat()
+            addView(txt(13f, Ui.INK, 800, "HUD").apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            contentDescription = "وضع الزجاج الأمامي"
+            setOnClickListener { openHud() }
+        }
+        root.addView(hudBtn, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.TOP or Gravity.LEFT).apply { setMargins(dp(12), dp(180), 0, 0) })
+
         // ----- alert card -----
         alertBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = Ui.round(this@MainActivity, Ui.RED, 24)
@@ -233,6 +244,22 @@ class MainActivity : Activity() {
         panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
 
+        // ----- "كاميرا هنا": one tap saves a camera where you are, while driving -----
+        quickBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = true
+            background = Ui.pressable(this@MainActivity, Ui.ORANGE, 30); elevation = dp(8).toFloat()
+            setPadding(dp(18), 0, dp(20), 0)
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_add_pin); imageTintList = ColorStateList.valueOf(Color.WHITE) },
+                LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) })
+            addView(txt(17f, Color.WHITE, 800, "كاميرا هنا"))
+            visibility = View.GONE
+            setOnClickListener { quickAdd() }
+        }
+        root.addView(quickBtn, FrameLayout.LayoutParams(WRAP_CONTENT, dp(60), Gravity.BOTTOM or Gravity.RIGHT).apply { setMargins(0, 0, dp(14), dp(200)) })
+        panel.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            (quickBtn.layoutParams as FrameLayout.LayoutParams).let { if (it.bottomMargin != v.height + dp(14)) { it.bottomMargin = v.height + dp(14); quickBtn.requestLayout() } }
+        }
+
         // map credits, just above the bottom panel
         val credits = org.osmdroid.views.overlay.CopyrightOverlay(this).apply { setTextSize(10); setTextColor(0xFF5A6478.toInt()) }
         map.overlays.add(0, credits)
@@ -252,6 +279,7 @@ class MainActivity : Activity() {
         }
         top.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
             (layersBtn.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != bottom + dp(10)) { it.topMargin = bottom + dp(10); layersBtn.requestLayout() } }
+            (hudBtn.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != bottom + dp(64)) { it.topMargin = bottom + dp(64); hudBtn.requestLayout() } }
             (alertBox.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != bottom + dp(10)) { it.topMargin = bottom + dp(10); alertBox.requestLayout() } }
         }
         panel.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> credits.setOffset(dp(8), v.height + dp(4)); map.invalidate() }
@@ -619,7 +647,26 @@ class MainActivity : Activity() {
         else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps")))
     }
 
+    private fun quickAdd() {
+        val c = CamStore.quickAdd(this)
+        if (c == null) { toast("ما فيه إشارة GPS للحين"); return }
+        Toast.makeText(this, "تم حفظ الكاميرا ✓  حدّد نوعها من الخريطة لما توقف", Toast.LENGTH_LONG).show()
+        vibrateShort()
+    }
+
+    private fun vibrateShort() {
+        val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+                else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator)
+        try { v.vibrate(android.os.VibrationEffect.createOneShot(80, android.os.VibrationEffect.DEFAULT_AMPLITUDE)) } catch (e: Exception) { }
+    }
+
+    private fun openHud() {
+        if (!AlertService.running) toggle(false)
+        startActivity(Intent(this, HudActivity::class.java))
+    }
+
     private fun setRunningUi(on: Boolean) {
+        if (::quickBtn.isInitialized) quickBtn.visibility = if (on) View.VISIBLE else View.GONE
         startBtn.background = Ui.pressable(this, if (on) Ui.RED else Ui.AMBER, 18)
         startIcon.setImageResource(if (on) R.drawable.ic_stop else R.drawable.ic_play)
         val fg = if (on) Color.WHITE else Ui.DARK_INK

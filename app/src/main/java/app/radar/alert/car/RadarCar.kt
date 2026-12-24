@@ -131,7 +131,12 @@ class RadarScreen(ctx: CarContext) : Screen(ctx), DefaultLifecycleObserver {
             .setTitle("رادار")
             .setHeaderAction(Action.APP_ICON)
             .setItemList(list.build())
-            .setActionStrip(ActionStrip.Builder().addAction(toggle).build())
+            .setActionStrip(ActionStrip.Builder().addAction(toggle).apply {
+                if (running) addAction(Action.Builder().setTitle("كاميرا هنا").setOnClickListener {
+                    val c = CamStore.quickAdd(carContext)
+                    CarToast.makeText(carContext, if (c != null) "تم حفظ الكاميرا" else "ما فيه إشارة GPS", CarToast.LENGTH_SHORT).show()
+                }.build())
+            }.build())
             .setCurrentLocationEnabled(hasLocation())
             .build()
     }

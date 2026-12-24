@@ -159,6 +159,18 @@ object CamStore {
         saveUser(ctx); rebuild(); onChange?.invoke()
     }
 
+    /**
+     * "كاميرا هنا": saves a camera where you are right now, one-way in your direction of travel
+     * (or learnt on the next pass if you are stopped). The type is set later from the map.
+     * Returns null when there is no GPS position yet.
+     */
+    fun quickAdd(ctx: Context): Cam? {
+        val s = AlertService.last?.takeIf { it.lat != 0.0 && !it.gpsLost } ?: return null
+        val dir = s.heading?.takeIf { s.moving }
+        addUser(ctx, s.lat, s.lon, null, dir = dir, learnDir = dir == null)
+        return user.last()
+    }
+
     fun setType(ctx: Context, id: String, type: String?) {
         if (user.none { it.id == id }) return
         user = user.map { if (it.id == id) it.copy(type = type) else it }
